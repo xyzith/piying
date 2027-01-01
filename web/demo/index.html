@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>piying 皮影</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="demo.css">
+<script type="module" src="demo.js"></script>
+</head>
+<body>
+<h1>piying 皮影</h1>
+<div id="stage">
+	<canvas id="ground"></canvas>
+	<canvas id="puppet"></canvas>
+	<canvas id="bones"></canvas>
+</div>
+<p id="error" role="alert" hidden></p>
+<div id="controls">
+	<button id="play" type="button">播放</button>
+	<button id="slow" type="button" aria-pressed="false">放慢</button>
+	<button id="next" type="button">下一格</button>
+	<label><input id="show-bones" type="checkbox"> 顯示骨頭</label>
+	<label>假人 <select id="dummy">
+		<option value="dummy/character.json">大</option>
+		<option value="dummy-small/character.json">小</option>
+	</select></label>
+	<output id="time"></output>
+</div>
+<details>
+	<summary>貼上資料</summary>
+	<form id="texts">
+		<label>角色 <textarea id="character" rows="12" spellcheck="false"></textarea></label>
+		<label>動作 <textarea id="motion" rows="12" spellcheck="false"></textarea></label>
+		<button>套用</button>
+	</form>
+</details>
+</body>
+</html>

@@ -1,0 +1,12 @@
+[package]
+name = "piying-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "piying for the web player"
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+piying = { path = "../piying" }

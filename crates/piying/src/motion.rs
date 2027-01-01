@@ -1,0 +1,216 @@
+use crate::read::{self, Field};
+use crate::{Error, json};
+
+/// How a character moves: keys for the angles of its bones and for its place.
+#[derive(Clone, Debug)]
+pub struct Motion {
+    pub(crate) ms: f64,
+    pub(crate) looped: bool,
+    /// How far each round starts from the one before, in units.
+    pub(crate) travel: [f64; 2],
+    /// In units.
+    pub(crate) root: Vec<Key<2>>,
+    /// Name of the bone → its angle on top of the one at rest, in degrees.
+    pub(crate) bones: Vec<(String, Vec<Key<1>>)>,
+    pub(crate) order: Vec<Order>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Key<const N: usize> {
+    pub ms: f64,
+    pub value: [f64; N],
+    /// Keeps the value until the next key.
+    pub hold: bool,
+}
+
+/// From `ms` on, the parts stand as in the character, with these moves made.
+#[derive(Clone, Debug)]
+pub(crate) struct Order {
+    pub ms: f64,
+    pub moves: Vec<Move>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Move {
+    pub part: String,
+    pub beside: String,
+    /// In front of the part beside, otherwise behind it.
+    pub over: bool,
+}
+
+impl Motion {
+    /// Reads a motion (docs/format.md); skips a character in the same file.
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let json = json::parse(text)?;
+        let file = read::file(&json)?;
+        let motion = file
+            .need("motion")?
+            .object(&["ms", "loop", "travel", "root", "bones", "order"])?;
+        let ms = motion.need("ms")?.positive()?;
+        let looped = motion.get("loop").map_or(Ok(false), |l| l.bool())?;
+        let travel = match motion.get("travel") {
+            Some(travel) if !looped => {
+                return Err(travel.error("only a motion with \"loop\": true travels"));
+            }
+            Some(travel) => travel.pair()?,
+            None => [0.0; 2],
+        };
+        let times = Times { ms, looped };
+        let root = match motion.get("root") {
+            Some(root) => times.keys(&root, "to", |to| to.pair())?,
+            None => vec![Key {
+                ms: 0.0,
+                value: [0.0; 2],
+                hold: false,
+            }],
+        };
+        let mut bones = Vec::new();
+        if let Some(field) = motion.get("bones") {
+            for (name, keys) in field.entries()?.named() {
+                let keys = times.keys(&keys, "angle", |angle| Ok([angle.number()?]))?;
+                bones.push((name.into(), keys));
+            }
+        }
+        let order = match motion.get("order") {
+            Some(order) => times.list(&order, &["ms", "moves"], |ms, entry| {
+                let moves = entry.need("moves")?.list()?;
+                let moves = moves.iter().map(read_move).collect::<Result<_, _>>()?;
+                Ok(Order { ms, moves })
+            })?,
+            None => Vec::new(),
+        };
+        Ok(Self {
+            ms,
+            looped,
+            travel,
+            root,
+            bones,
+            order,
+        })
+    }
+
+    /// How long it takes; one round of it, if it loops.
+    pub fn ms(&self) -> f64 {
+        self.ms
+    }
+
+    pub fn loops(&self) -> bool {
+        self.looped
+    }
+
+    /// The round `ms` is in, and the time in that round.
+    pub(crate) fn time(&self, ms: f64) -> (f64, f64) {
+        if !self.looped {
+            return (0.0, ms.clamp(0.0, self.ms));
+        }
+        let round = (ms / self.ms).floor();
+        (round, (ms - round * self.ms).clamp(0.0, self.ms))
+    }
+
+    pub(crate) fn root_at(&self, t: f64) -> [f64; 2] {
+        value_at(&self.root, t, self.looped.then_some((self.ms, self.travel)))
+    }
+
+    pub(crate) fn angle_at(&self, keys: &[Key<1>], t: f64) -> f64 {
+        value_at(keys, t, self.looped.then_some((self.ms, [0.0])))[0]
+    }
+}
+
+/// The value at the time `t`. `round`: how long a round of a loop is, and how
+/// much further the values of the next one are.
+fn value_at<const N: usize>(keys: &[Key<N>], t: f64, round: Option<(f64, [f64; N])>) -> [f64; N] {
+    let next = keys.partition_point(|key| key.ms <= t);
+    let last = keys.len() - 1;
+    // The key before and the one after, each with the round it is in.
+    let (before, after) = match (next, round) {
+        (0, None) => return keys[0].value,
+        (0, _) => ((last, -1.0), (0, 0.0)),
+        (_, None) if next > last => return keys[last].value,
+        (_, _) if next > last => ((last, 0.0), (0, 1.0)),
+        _ => ((next - 1, 0.0), (next, 0.0)),
+    };
+    let (ms, further) = round.unwrap_or((0.0, [0.0; N]));
+    let time = |(i, round): (usize, f64)| keys[i].ms + round * ms;
+    let value = |(i, round): (usize, f64), n: usize| keys[i].value[n] + round * further[n];
+    let share = if keys[before.0].hold {
+        0.0
+    } else {
+        (t - time(before)) / (time(after) - time(before))
+    };
+    std::array::from_fn(|n| {
+        let from = value(before, n);
+        from + (value(after, n) - from) * share
+    })
+}
+
+/// What a time in the motion may be.
+struct Times {
+    ms: f64,
+    looped: bool,
+}
+
+impl Times {
+    /// At least one object with a `ms` each, every one later than the one before.
+    fn list<T>(
+        &self,
+        field: &Field,
+        known: &[&str],
+        read: impl Fn(f64, &read::Object) -> Result<T, Error>,
+    ) -> Result<Vec<T>, Error> {
+        let mut before = None;
+        let mut out = Vec::new();
+        for item in field.some()? {
+            let item = item.object(known)?;
+            let at = item.need("ms")?;
+            let ms = at.number()?;
+            if ms < 0.0 {
+                return Err(at.error("expected 0 or more"));
+            }
+            if ms > self.ms {
+                return Err(at.error(format_args!("the motion ends at {}", self.ms)));
+            }
+            if self.looped && ms == self.ms {
+                return Err(at.error("the end of a loop is the start of its next round"));
+            }
+            if before.is_some_and(|before| ms <= before) {
+                return Err(at.error("expected a later time than the one before"));
+            }
+            before = Some(ms);
+            out.push(read(ms, &item)?);
+        }
+        Ok(out)
+    }
+
+    fn keys<const N: usize>(
+        &self,
+        field: &Field,
+        name: &str,
+        read: impl Fn(&Field) -> Result<[f64; N], Error>,
+    ) -> Result<Vec<Key<N>>, Error> {
+        self.list(field, &["ms", name, "hold"], |ms, key| {
+            Ok(Key {
+                ms,
+                value: read(&key.need(name)?)?,
+                hold: key.get("hold").map_or(Ok(false), |h| h.bool())?,
+            })
+        })
+    }
+}
+
+fn read_move(field: &Field) -> Result<Move, Error> {
+    let entry = field.object(&["part", "over", "under"])?;
+    let (beside, over) = match (entry.get("over"), entry.get("under")) {
+        (Some(over), None) => (over, true),
+        (None, Some(under)) => (under, false),
+        _ => return Err(field.error("expected one of over and under")),
+    };
+    let part = entry.need("part")?.string()?;
+    if beside.string()? == part {
+        return Err(beside.error("expected another part"));
+    }
+    Ok(Move {
+        part: part.into(),
+        beside: beside.string()?.into(),
+        over,
+    })
+}

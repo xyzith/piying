@@ -1,0 +1,5 @@
+# The same compiler as kibitz, which will use crates/piying. The target is for the web player.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]

@@ -1,0 +1,70 @@
+:root {
+	color-scheme: light dark;
+	--accent: light-dark(#d0305a, #ff6f91);
+}
+body {
+	max-width: 60rem;
+	margin: 1.5rem auto;
+	padding: 0 1rem;
+	font: 1rem/1.5 system-ui, sans-serif;
+}
+h1 {
+	font-size: 1.25rem;
+}
+#stage {
+	position: relative;
+	height: min(32rem, 62vh);
+	border-radius: 0.5rem;
+	background: light-dark(#f2f4f7, #1e2229);
+}
+#stage canvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+#ground {
+	color: light-dark(#8a8f98, #7b828e);
+}
+#bones {
+	color: var(--accent);
+}
+#controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.75rem;
+	margin: 1rem 0;
+}
+button,
+select {
+	font: inherit;
+	padding: 0.25rem 0.9rem;
+}
+[aria-pressed="true"] {
+	outline: 2px solid var(--accent);
+}
+#time {
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+}
+#error {
+	padding: 0.5rem 0.9rem;
+	border-left: 4px solid var(--accent);
+	font-family: ui-monospace, monospace;
+	overflow-wrap: anywhere;
+}
+#texts {
+	display: grid;
+	gap: 0.75rem;
+	margin-top: 0.75rem;
+}
+#texts button {
+	justify-self: start;
+}
+textarea {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	font: 0.8rem/1.4 ui-monospace, monospace;
+}

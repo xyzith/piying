@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Prepares a fresh checkout. The runners have Chromium and the WebAssembly
+# target of Rust already; a Claude cloud machine (FOX_CLOUD) has neither.
+set -euo pipefail
+npm ci --prefer-offline --no-audit --no-fund
+if [[ -n ${FOX_CLOUD:-} ]]; then
+	npx playwright install --with-deps chromium
+	export PATH="$HOME/.cargo/bin:$PATH"
+	rustup toolchain install # what rust-toolchain.toml names
+fi

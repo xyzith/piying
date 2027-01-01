@@ -1,0 +1,36 @@
+# piying
+
+What it is and how to use it: [README.md](README.md). The format: [docs/format.md](docs/format.md); change it in the same commit as the code that reads it.
+
+## Rules
+
+- The skeleton is worked out in `crates/piying` only. TypeScript loads, keeps the time and draws; never work out a place of a point there.
+- `crates/piying` touches no screen, file or clock and has no dependencies. `crates/piying-wasm` only passes its numbers on.
+- The player has no dependencies, and the repo no WebAssembly packaging tool: `cargo build` and a few exported functions are enough. npm packages are for development only.
+- Every error in the data names its field.
+- The player knows no character. The dummy and its walk are made by `web/demo/make-dummy.mjs` when building; nothing it writes is committed. Characters belong in the repos that use them.
+- Only what is needed now: a field or an option comes with its first user.
+
+## Commands
+
+- `npm run build`: everything into `dist/`. `npm run demo`: that, and serve it.
+- `.fox/test-unit`: Rust tests, clippy, rustfmt, types.
+- `.fox/test-e2e [FILE…]`: builds, then the Playwright tests in Chromium. Both print TAP.
+
+`@playwright/test` is pinned to the version whose Chromium the test machines have; raise it only together with theirs.
+
+## E2E tests
+
+- `test/e2e/*.spec.ts`, each ticket in new files. Helpers that are no tests have another ending (`test/e2e/*.ts`). Test titles carry the ticket and criterion: `… [FOX-42 AC1]`.
+- The working directory is the repo's root, `dist/` is built and served at Playwright's `baseURL`; go to `./`. Native numbers come from the `pose` example (README.md), for cargo put `~/.cargo/bin` in `PATH`.
+- A test's own characters and pictures: pass them as text to `load` in the page, or answer their URLs with `page.route`.
+
+The demo page, for tests and the browser's console:
+
+- `./` shows the dummy, walking at once. Its files: `dummy/character.json`, `dummy-small/character.json` (same bones, other proportions) and `walk.json`, in `dist/`, pictures next to their character. Parts are named `<limb>_near` and `<limb>_far` for `arm`, `leg` and `shoe`, and `torso`, `head`. The ground is y = 0.
+- `./?character=URL&motion=URL` shows those files instead. Without `motion` it is the walk.
+- Controls, by role and name: button 暫停 / 播放 (one button, named after what it will do), button 放慢 (pressed: a quarter of the speed), button 下一格 (pauses; a frame is 1/24 s), checkbox 顯示骨頭, combobox 假人 (大, 小).
+- 貼上資料 (a `<details>`): textboxes 角色 and 動作, filled with the text of the files shown, and button 套用, which loads both as text, with the pictures of the file it came from.
+- Data with an error: an element with role `alert` shows the message, nothing plays, and the canvas is empty.
+- `canvas#puppet` is what the player draws, transparent around the character; the ground (`canvas#ground`) lies behind it and the bones (`canvas#bones`) in front.
+- `window.demo` is `{ player, puppet }` of the character shown, both undefined after an error.

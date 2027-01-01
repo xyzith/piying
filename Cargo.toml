@@ -1,0 +1,11 @@
+[workspace]
+members = ["crates/piying", "crates/piying-wasm"]
+resolver = "3"
+
+# The WebAssembly is downloaded by every page that plays something.
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+panic = "abort"
+strip = true

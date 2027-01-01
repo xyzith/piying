@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Unit tests (TAP): the Rust tests, clippy and the types of the web player.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+n=0 pass=0 fail=0
+result() { # NAME ok|failed
+	n=$((n + 1))
+	if [[ $2 == ok ]]; then pass=$((pass + 1)); echo "ok $n - $1"
+	else fail=$((fail + 1)); echo "not ok $n - $1"; fi
+}
+check() { # NAME COMMAND…: one test that passes when the command does
+	local name=$1 out
+	shift
+	if out=$("$@" 2>&1); then result "$name" ok
+	else result "$name" failed; sed 's/^/#   /' <<<"$out"; fi
+}
+
+out=$(cargo test --workspace --no-fail-fast 2>&1)
+code=$?
+while read -r name state; do result "$name" "$state"; done < <(
+	sed -nE 's/^test (.*) \.\.\. (ok|FAILED)$/\1\t\2/p' <<<"$out" | sed 's/ /_/g; s/\t/ /'
+)
+# Also a build error, which has no test of its own.
+if ((code != 0)); then
+	result "cargo test" failed
+	sed 's/^/#   /' <<<"$out"
+fi
+check "clippy" cargo clippy --workspace --all-targets -- -D warnings
+check "rustfmt" cargo fmt --check
+check "types of the web player" npm run --silent typecheck
+echo "1..$n"
+echo "# pass $pass"
+echo "# fail $fail"
+((fail == 0))
