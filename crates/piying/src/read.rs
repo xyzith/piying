@@ -5,7 +5,7 @@ use crate::json::Json;
 
 /// A value and where it stands, such as `skeleton.bones[2].at`.
 pub struct Field<'a> {
-    pub path: String,
+    path: String,
     value: &'a Json,
 }
 
@@ -20,15 +20,19 @@ const LIMIT: f64 = 1e6;
 /// The fields a file may have at its top: a character's, a motion's, or both.
 const FILE: [&str; 4] = ["skeleton", "pictures", "parts", "motion"];
 
-pub fn file(json: &Json) -> Result<Object<'_>, Error> {
-    let whole = Field {
-        path: String::new(),
-        value: json,
-    };
-    whole.object(&FILE)
+pub(crate) fn file(json: &Json) -> Result<Object<'_>, Error> {
+    Field::whole(json).object(&FILE)
 }
 
 impl<'a> Field<'a> {
+    /// All of a file.
+    pub fn whole(json: &'a Json) -> Self {
+        Self {
+            path: String::new(),
+            value: json,
+        }
+    }
+
     pub fn error(&self, what: impl std::fmt::Display) -> Error {
         match self.path.as_str() {
             "" => Error(format!("the file: {what}")),

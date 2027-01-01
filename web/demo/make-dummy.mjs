@@ -1,13 +1,12 @@
-// Makes the dummies and their walk: node web/demo/make-dummy.mjs FOLDER
-// Everything the demo shows comes from the numbers here: two characters of plain
-// shapes and one walk for both. The walk starts from the feet; the angles of the
-// legs follow from where the foot has to be. The player only gets the angles.
+// Makes the dummies: node web/demo/make-dummy.mjs FOLDER
+// Two characters of plain shapes, all from the numbers here. Their walk and run
+// are made by the motion tool (scripts/build.sh).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
 const out = process.argv[2];
-const round = (v, places = 2) => Number(v.toFixed(places));
+const round = (v) => Number(v.toFixed(2));
 const write = (path, json) => writeFileSync(join(out, path), JSON.stringify(json));
 
 // Legs, in shares of their length from the hip to the ground (the `unit`). Both
@@ -94,7 +93,7 @@ function bendStrip(width, height, knee, bend) {
 
 /** A polygon without corners inwards, as a fan around its first corner. */
 function fan(corners) {
-	const points = corners.flat().map((v) => round(v));
+	const points = corners.flat().map(round);
 	const triangles = corners.slice(2).flatMap((_, i) => [0, i + 1, i + 2]);
 	return { points, triangles };
 }
@@ -177,7 +176,8 @@ function makeDummy(folder, size) {
 		{ name: `thigh_${where}`, parent: "pelvis", at: [0, 0] },
 		{ name: `shin_${where}`, parent: `thigh_${where}`, at: [0, px(LEG.thigh)] },
 		{ name: `foot_${where}`, parent: `shin_${where}`, at: [0, px(LEG.shin)] },
-		{ name: `toe_${where}`, parent: `foot_${where}`, at: LEG.ball.map(px) },
+		...["heel", "ball", "tip"].map((point) => (
+			{ name: `${point}_${where}`, parent: `foot_${where}`, at: LEG[point].map(px) })),
 	];
 	const limbs = (where) => ({
 		arm: { name: `arm_${where}`, picture: `arm_${where}`, bones: [`arm_${where}`, `forearm_${where}`], ...armPart },
@@ -209,109 +209,6 @@ function makeDummy(folder, size) {
 	});
 }
 
-// -------------------------------------------------------------------- walk
-
-const WALK = {
-	ms: 1000,
-	keys: 48,
-	travel: 1.1, // how far one round goes
-	ground: 0.62, // how much of a round each foot is on the ground
-	ahead: 0.03, // how far the middle of a step is in front of the hip
-	hip: 0.967, // the height of the hip, and how much it goes up and down
-	bob: 0.022,
-};
-const TAU = 2 * Math.PI;
-const degrees = (radians) => (radians * 360) / TAU;
-
-/** [x, y] turned clockwise by an angle in degrees. */
-function turn([x, y], angle) {
-	const [s, c] = [Math.sin((angle * TAU) / 360), Math.cos((angle * TAU) / 360)];
-	return [c * x - s * y, s * x + c * y];
-}
-
-/** The foot on the ground, q from 0 to 1: lands on the heel, lies flat, rolls off over the ball. */
-function footDown(q) {
-	const [land, lift] = [0.16, 0.55];
-	let angle = 0;
-	if (q < land) angle = -17 * (1 - q / land) ** 2;
-	if (q > lift) angle = 46 * ((q - lift) / (1 - lift)) ** 2;
-	const middle = WALK.travel * WALK.ground * 0.5 + WALK.ahead;
-	const edge = [LEG.tip[0] - LEG.ball[0], LEG.tip[1] - LEG.ball[1]];
-	// The point of the sole it stands on, and where that is on the ground.
-	let [point, x] = [LEG.ball, middle + LEG.ball[0]];
-	if (angle < 0) [point, x] = [LEG.heel, middle + LEG.heel[0]];
-	else if (angle > degrees(Math.atan2(-edge[1], edge[0])))
-		[point, x] = [LEG.tip, x + Math.hypot(...edge)];
-	const [dx, dy] = turn(point, angle);
-	return [x - dx, -dy, angle];
-}
-
-/** Ankle x, y and the foot's angle at p, from 0 (it lands) to 1 (it lands again, one round on). */
-function foot(p) {
-	const { ground, travel } = WALK;
-	if (p <= ground) return footDown(p / ground);
-	// In the air: leaves and arrives with the speed it has on the ground, and is lifted
-	// at once, or the toes would skim the ground.
-	const STEP = 1e-4;
-	const air = 1 - ground;
-	const u = (p - ground) / air;
-	const further = [travel, 0, 0];
-	return footDown(1).map((from, i) => {
-		const to = footDown(0)[i] + further[i];
-		const leave = ((from - footDown(1 - STEP)[i]) / STEP / ground) * air;
-		const arrive = ((footDown(STEP)[i] + further[i] - to) / STEP / ground) * air;
-		const lift = i === 1 ? -0.03 * Math.sin(Math.PI * u) : 0;
-		return (
-			(2 * u ** 3 - 3 * u ** 2 + 1) * from + (u ** 3 - 2 * u ** 2 + u) * leave +
-			(3 * u ** 2 - 2 * u ** 3) * to + (u ** 3 - u ** 2) * arrive + lift
-		);
-	});
-}
-
-/** Angles of thigh, shin and foot, each against the one above, with the foot at p. */
-function legAngles(p, hipHeight) {
-	const [x, y, angle] = foot(p);
-	const [dx, dy] = [x - WALK.travel * p, y + hipHeight];
-	const far = Math.hypot(dx, dy);
-	const { thigh, shin } = LEG;
-	if (far > thigh + shin) throw new Error(`walk: the leg is too short at ${p}`);
-	const corner = (a, b, c) => Math.acos((a * a + b * b - c * c) / (2 * a * b));
-	const thighAngle = degrees(Math.atan2(-dx, dy) - corner(thigh, far, shin));
-	const shinAngle = degrees(Math.PI - corner(thigh, shin, far));
-	return [thighAngle, shinAngle, angle - thighAngle - shinAngle];
-}
-
-function makeWalk() {
-	const bones = {};
-	const add = (bone, ms, angle) => {
-		bones[bone] ??= [];
-		bones[bone].push({ ms, angle: round(angle) });
-	};
-	const root = [];
-	for (let i = 0; i < WALK.keys; i++) {
-		const p = i / WALK.keys;
-		const ms = round(p * WALK.ms, 3);
-		// Lowest shortly after a foot has landed, highest over the standing leg.
-		const hip = WALK.hip - WALK.bob * Math.cos(2 * TAU * (p - 0.05));
-		root.push({ ms, to: [round(WALK.travel * p, 5), round(1 - hip, 5)] });
-		for (const [where, q] of [["near", p], ["far", (p + 0.5) % 1]]) {
-			const [thigh, shin, foot] = legAngles(q, hip);
-			add(`thigh_${where}`, ms, thigh);
-			add(`shin_${where}`, ms, shin);
-			add(`foot_${where}`, ms, foot);
-			// The arm swings against the leg on its side, the forearm a little later.
-			add(`arm_${where}`, ms, 24 * Math.cos(TAU * (q - 0.03)));
-			add(`forearm_${where}`, ms, -26 + 14 * Math.cos(TAU * (q - 0.09)));
-		}
-		const sway = Math.cos(2 * TAU * (p - 0.1));
-		add("torso", ms, 3 + 1.2 * sway);
-		add("head", ms, -2 - 1.2 * Math.cos(2 * TAU * (p - 0.16)));
-	}
-	write("walk.json", {
-		motion: { ms: WALK.ms, loop: true, travel: [WALK.travel, 0], root, bones },
-	});
-}
-
 makeDummy("dummy", {
 	leg: 200,
 	torso: { length: 118, chest: 31, hips: 24 },
@@ -336,4 +233,3 @@ makeDummy("dummy-small", {
 		head: [240, 206, 168],
 	},
 });
-makeWalk();

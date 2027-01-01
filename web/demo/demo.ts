@@ -1,4 +1,4 @@
-/** The demo page: a dummy walks along the ground. AGENTS.md says what tests may count on. */
+/** The demo page: a dummy walks or runs along the ground. AGENTS.md says what tests may count on. */
 
 import {
 	load,
@@ -27,6 +27,7 @@ const slow = byId<HTMLButtonElement>("slow");
 const next = byId<HTMLButtonElement>("next");
 const showBones = byId<HTMLInputElement>("show-bones");
 const dummy = byId<HTMLSelectElement>("dummy");
+const motionFile = byId<HTMLSelectElement>("motion-file");
 const error = byId("error");
 const time = byId<HTMLOutputElement>("time");
 const character = byId<HTMLTextAreaElement>("character");
@@ -155,22 +156,20 @@ async function show(sources: Sources) {
 // ---------------------------------------------------------------- controls
 
 const query = new URLSearchParams(location.search);
-const motionUrl = query.get("motion") ?? "walk.json";
+let motionUrl = query.get("motion") ?? motionFile.value;
 let characterUrl = query.get("character") ?? dummy.value;
-// Another character than the two: neither is chosen.
+// Another character or motion than the two: neither is chosen.
+motionFile.value = motionUrl;
 dummy.value = characterUrl;
 
 async function showFiles() {
-	const url = characterUrl;
-	const shown = show({ character: { url }, motion: { url: motionUrl } });
+	const urls = [characterUrl, motionUrl] as const;
+	const shown = show({ character: { url: urls[0] }, motion: { url: urls[1] } });
 	await Promise.all(
-		[
-			[character, url] as const,
-			[motion, motionUrl] as const,
-		].map(async ([box, from]) => {
-			const response = await fetch(from);
+		[character, motion].map(async (box, i) => {
+			const response = await fetch(urls[i]);
 			const text = response.ok ? await response.text() : "";
-			if (url === characterUrl) box.value = text;
+			if (urls[0] === characterUrl && urls[1] === motionUrl) box.value = text;
 		}),
 	);
 	await shown;
@@ -194,6 +193,10 @@ showBones.onchange = () => {
 };
 dummy.onchange = () => {
 	characterUrl = dummy.value;
+	showFiles();
+};
+motionFile.onchange = () => {
+	motionUrl = motionFile.value;
 	showFiles();
 };
 byId<HTMLFormElement>("texts").onsubmit = (e) => {

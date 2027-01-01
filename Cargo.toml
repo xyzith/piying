@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/piying", "crates/piying-wasm"]
+members = ["crates/piying", "crates/piying-tool", "crates/piying-wasm"]
 resolver = "3"
 
 # The WebAssembly is downloaded by every page that plays something.

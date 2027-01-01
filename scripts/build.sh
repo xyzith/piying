@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds everything into dist/: the player (piying.js, piying.wasm), the demo
-# page and its dummies. Called by npm run build, which finds tsc.
+# page, its dummies and their motions. Called by npm run build, which finds tsc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -14,3 +14,6 @@ rmdir dist/src dist/demo
 cp "${CARGO_TARGET_DIR:-target}/$target/release/piying_wasm.wasm" dist/piying.wasm
 cp web/demo/index.html web/demo/demo.css dist/
 node web/demo/make-dummy.mjs dist
+for name in walk run; do
+	cargo run --quiet -p piying-tool -- move dist/dummy/character.json "web/demo/$name.numbers.json" -o "dist/$name.json"
+done

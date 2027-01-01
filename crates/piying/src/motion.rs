@@ -98,6 +98,20 @@ impl Motion {
         self.looped
     }
 
+    /// How much further each round of a loop is, in the character's `unit`.
+    pub fn travel(&self) -> [f64; 2] {
+        self.travel
+    }
+
+    /// When in a round other parts may come to the front or go to the back; also its
+    /// start, where the character's own order is back.
+    pub fn order_changes(&self) -> impl Iterator<Item = f64> {
+        let start = (!self.order.is_empty()).then_some(0.0);
+        start
+            .into_iter()
+            .chain(self.order.iter().map(|entry| entry.ms))
+    }
+
     /// The round `ms` is in, and the time in that round.
     pub(crate) fn time(&self, ms: f64) -> (f64, f64) {
         if !self.looped {

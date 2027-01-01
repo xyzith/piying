@@ -1,0 +1,11 @@
+[package]
+name = "piying-tool"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Makes runs and walks for piying's characters from a few numbers"
+
+[dependencies]
+piying = { path = "../piying" }
+# Only the pictures that are drawn: PNG, JPEG and WebP.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

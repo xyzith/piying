@@ -1,0 +1,14 @@
+{
+	"ms": 640,
+	"step": 1.1,
+	"ground": 0.36,
+	"ahead": -0.02,
+	"height": 0.9,
+	"bounce": 0.05,
+	"lean": 12,
+	"sway": 2,
+	"foot": { "land": 8, "leave": 50 },
+	"knee": { "lift": 50, "bend": 100 },
+	"arm": { "swing": 42 },
+	"elbow": { "bend": 85, "swing": 15 }
+}

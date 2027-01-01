@@ -5,10 +5,10 @@
 //! It touches no screen, file or clock, so a game and a web page can share it.
 
 mod character;
-mod json;
+pub mod json;
 mod motion;
 mod puppet;
-mod read;
+pub mod read;
 
 pub use character::{Bend, Bone, Character, Part, Picture};
 pub use motion::Motion;

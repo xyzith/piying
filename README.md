@@ -6,8 +6,9 @@ The skeleton is worked out in one place, a Rust library without dependencies. Na
 
 - [docs/format.md](docs/format.md): the format of characters and motions.
 - `crates/piying`: character + motion + time → where every point of every part is, and which part is in front. No drawing, files or clock.
+- `crates/piying-tool`: makes runs and walks from a few numbers, cuts out the pieces, and checks that no foot slides: [docs/tool.md](docs/tool.md).
 - `web/src`: the web player. Loads, keeps the time, draws with WebGL. No dependencies.
-- `web/demo`: the demo page: a dummy of plain shapes, made by a script, walks along the ground.
+- `web/demo`: the demo page: a dummy of plain shapes, made by a script, walks or runs along the ground.
 
 ## The demo
 
