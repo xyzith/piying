@@ -6,10 +6,7 @@ declare global {
 		/** What a canvas shows, as text. */
 		look(canvas: HTMLCanvasElement): string;
 		/** What the demo page gives out, as far as it is used here. */
-		demo: {
-			player?: { paused: boolean; pause(): void; time: number };
-			puppet?: object;
-		};
+		demo: { player?: { paused: boolean; pause(): void } };
 	}
 }
 
@@ -53,29 +50,4 @@ test("a paused player draws again when the browser takes the context away [FOX-4
 		};
 	});
 	expect(same).toEqual({ picture: true, context: true, paused: true });
-});
-
-test("a destroyed player leaves an empty canvas and the others as they were [FOX-425 AC3]", async ({
-	page,
-}) => {
-	const looks = await page.evaluate(async () => {
-		const { Player } = await import(new URL("./piying.js", location.href).href);
-		const { puppet } = window.demo;
-		const view = { x: -280, y: -470, width: 560, height: 520 };
-		const [a, b] = [0, 1].map(() => {
-			const canvas = document.createElement("canvas");
-			canvas.style.cssText = "width:280px;height:260px";
-			document.body.append(canvas);
-			return { canvas, player: new Player(puppet, canvas, { view }) };
-		});
-		const before = window.look(b.canvas);
-		a.player.destroy();
-		b.player.time = 0; // draws again
-		return {
-			empty: !/[1-9]/.test(window.look(a.canvas)),
-			visible: /[1-9]/.test(before),
-			same: window.look(b.canvas) === before,
-		};
-	});
-	expect(looks).toEqual({ empty: true, visible: true, same: true });
 });

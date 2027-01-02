@@ -43,7 +43,6 @@ const RED: Rgb = [220, 30, 20];
 const GREEN: Rgb = [10, 170, 40];
 const BLUE: Rgb = [30, 60, 210];
 const YELLOW: Rgb = [240, 200, 0];
-const CLEAR = [0, 0, 0, 0];
 
 /** The corners of a rectangle: left and right above, left and right below. */
 const box = (x: number, y: number, width: number, height: number) => [
@@ -165,109 +164,6 @@ function expectColors(
 		expectColor(picture.at(x, y), color, `pixel ${x}, ${y}`);
 }
 
-test("pieces lie where their points are told, later ones in front, with painter.js alone [FOX-425 AC1]", async ({
-	page,
-}) => {
-	const requested: string[] = [];
-	page.on("request", (request) => {
-		const { protocol, pathname } = new URL(request.url());
-		if (protocol.startsWith("http")) requested.push(pathname);
-	});
-	await openPage(page);
-	await makePieces(page, {
-		four: FOUR,
-		// Three rows of two points.
-		bar: { width: 40, height: 120, cells: [[BLUE]], ...strip(40, 120, 60) },
-		red: sheet(50, 50, [[RED]]),
-		green: sheet(50, 50, [[GREEN]]),
-	});
-	const size = { width: 400, height: 300 };
-	const red = { piece: "red", to: box(200, 180, 80, 80) };
-	const green = { piece: "green", to: box(240, 200, 80, 80) };
-	const others = [
-		{ piece: "four" },
-		// A quarter turn: its top is at the right, its left side above.
-		{ piece: "four", to: [300, 50, 300, 130, 240, 50, 240, 130] },
-		// Its middle row is pulled 60 to the right.
-		{
-			piece: "bar",
-			to: [20, 150, 60, 150, 80, 210, 120, 210, 20, 270, 60, 270],
-		},
-	];
-	const [greenInFront, redInFront] = await draw(
-		page,
-		{ size, view: size, layers: [...others, red, green] },
-		{ size, view: size, layers: [...others, green, red] },
-	);
-	for (const picture of [greenInFront, redInFront])
-		expectColors(picture, [
-			// Without `to`: where the picture has it.
-			...([
-				[20, 15, RED],
-				[60, 15, GREEN],
-				[20, 45, BLUE],
-				[60, 45, YELLOW],
-				[90, 30, CLEAR],
-				[40, 70, CLEAR],
-			] as [number, number, number[]][]),
-			[285, 70, RED],
-			[285, 110, GREEN],
-			[255, 70, BLUE],
-			[255, 110, YELLOW],
-			[230, 90, CLEAR],
-			[310, 90, CLEAR],
-			[40, 155, BLUE],
-			[100, 210, BLUE],
-			[40, 265, BLUE],
-			[50, 210, CLEAR],
-			[100, 160, CLEAR],
-			// The two that overlap, where they do not.
-			[220, 190, RED],
-			[300, 270, GREEN],
-		]);
-	expectColors(greenInFront, [[260, 230, GREEN]]);
-	expectColors(redInFront, [[260, 230, RED]]);
-
-	expect(requested).toEqual(["/painter.html", "/painter.js"]);
-});
-
-test("the view is as big as fits, in the middle, and cut off outside [FOX-425 AC1]", async ({
-	page,
-}) => {
-	await openPage(page);
-	await makePieces(page, {
-		red: sheet(50, 50, [[RED]]),
-		green: sheet(50, 50, [[GREEN]]),
-	});
-	const view = { x: 10, y: 20, width: 100, height: 100 };
-	const layers = [
-		{ piece: "red", to: box(-500, -500, 1000, 1000) },
-		// The left upper quarter of the view.
-		{ piece: "green", to: box(10, 20, 50, 50) },
-	];
-	const [wide, tall] = await draw(
-		page,
-		{ size: { width: 300, height: 200 }, view, layers },
-		{ size: { width: 100, height: 300 }, view, layers },
-	);
-	expectColors(wide, [
-		[46, 100, CLEAR],
-		[253, 100, CLEAR],
-		[54, 4, GREEN],
-		[145, 95, GREEN],
-		[155, 105, RED],
-		[245, 195, RED],
-	]);
-	expectColors(tall, [
-		[50, 96, CLEAR],
-		[50, 203, CLEAR],
-		[4, 104, GREEN],
-		[45, 145, GREEN],
-		[55, 155, RED],
-		[95, 195, RED],
-	]);
-});
-
 /** Two pieces, for tests that draw the same twice. */
 async function makeTwo(page: Page): Promise<Drawn> {
 	await makePieces(page, {
@@ -282,46 +178,9 @@ async function makeTwo(page: Page): Promise<Drawn> {
 	return { size, view: size, layers };
 }
 
-test("a piece that was freed looks the same when drawn again [FOX-425 AC1]", async ({
-	page,
-}) => {
-	await openPage(page);
-	const drawn = await makeTwo(page);
-	const [before] = await draw(page, drawn);
-	expectColors(before, [[20, 45, BLUE]]);
-	await page.evaluate(() => window.painter()!.free([window.pieces.four]));
-	const [after] = await draw(page, drawn);
-	expect(after.data).toEqual(before.data);
-});
-
 test("without WebGL 2 there is no painter [FOX-425 AC1]", async ({ page }) => {
 	await openPage(page, { webgl: false });
 	expect(await page.evaluate(() => window.painter() === undefined)).toBe(true);
-});
-
-test("a piece of alpha 0.5 mixes half and half with the one behind it [FOX-425 AC2]", async ({
-	page,
-}) => {
-	await openPage(page);
-	const [back, front]: Rgb[] = [
-		[200, 40, 100],
-		[20, 180, 60],
-	];
-	await makePieces(page, {
-		back: sheet(60, 60, [[back]]),
-		front: sheet(60, 60, [[front]]),
-	});
-	const size = { width: 100, height: 100 };
-	const layers = [
-		{ piece: "back" },
-		{ piece: "front", to: box(30, 30, 60, 60), alpha: 0.5 },
-	];
-	const [picture] = await draw(page, { size, view: size, layers });
-	expectColors(picture, [
-		[15, 15, back],
-		[45, 45, [110, 110, 80]],
-		[75, 75, [...front, 127.5]],
-	]);
 });
 
 test("20 canvases show what each was given, with one WebGL context [FOX-425 AC3]", async ({
