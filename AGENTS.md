@@ -7,6 +7,7 @@ What it is and how to use it: [README.md](README.md). The format: [docs/format.m
 - The skeleton is worked out in `crates/piying` only. TypeScript loads, keeps the time and draws; never work out a place of a point there.
 - `crates/piying` touches no screen, file or clock and has no dependencies. Those of `crates/piying-tool` only read and write pictures. `crates/piying-wasm` only passes its numbers on.
 - The player has no dependencies, and the repo no WebAssembly packaging tool: `cargo build` and a few exported functions are enough. npm packages are for development only.
+- `web/src/painter.ts` draws for other repos too, which compile the source with their own `tsc`: it imports nothing and knows no skeleton, file or WebAssembly. Nothing is built for them (no `prepare`).
 - Every error in the data names its field.
 - The player knows no character. The dummy is made by `web/demo/make-dummy.mjs` when building, its walk and run by the motion tool from `web/demo/*.numbers.json`; nothing they write is committed. Characters belong in the repos that use them.
 - Only what is needed now: a field or an option comes with its first user.
