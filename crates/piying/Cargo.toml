@@ -2,4 +2,5 @@
 name = "piying"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 description = "2D characters of flat pieces on a skeleton: where every point is at a given time"
