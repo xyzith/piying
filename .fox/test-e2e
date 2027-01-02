@@ -16,7 +16,7 @@ for f in "$@"; do
 	files+=("$f")
 done
 # Without a build every test fails by itself; build.sh removes the old one first.
-if ! out=$(npm run --silent build 2>&1); then
+if ! out=$(npm run --silent build:dist 2>&1); then
 	echo "# build failed"
 	sed 's/^/#   /' <<<"$out"
 fi

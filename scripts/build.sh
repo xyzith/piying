@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds everything into dist/: the player (piying.js, piying.wasm), the demo
-# page, its dummies and their motions. Called by npm run build, which finds tsc.
+# page, its dummies and their motions. Called by npm run build:dist, which finds tsc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"

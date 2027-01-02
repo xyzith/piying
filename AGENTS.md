@@ -8,13 +8,14 @@ What it is and how to use it: [README.md](README.md). The format: [docs/format.m
 - `crates/piying` touches no screen, file or clock and has no dependencies. Those of `crates/piying-tool` only read and write pictures. `crates/piying-wasm` only passes its numbers on.
 - The player has no dependencies, and the repo no WebAssembly packaging tool: `cargo build` and a few exported functions are enough. npm packages are for development only.
 - `web/src/painter.ts` draws for other repos too, which compile the source with their own `tsc`: it imports nothing and knows no skeleton, file or WebAssembly. Nothing is built for them (no `prepare`).
+- No npm script may be named `build`, `preinstall`, `install`, `postinstall`, `prepack` or `prepare`: when another repo installs this one from git, npm sees such a name and first installs the development packages here, and if that fails, so does their install.
 - Every error in the data names its field.
 - The player knows no character. The dummy is made by `web/demo/make-dummy.mjs` when building, its walk and run by the motion tool from `web/demo/*.numbers.json`; nothing they write is committed. Characters belong in the repos that use them.
 - Only what is needed now: a field or an option comes with its first user.
 
 ## Commands
 
-- `npm run build`: everything into `dist/`. `npm run demo`: that, and serve it.
+- `npm run build:dist`: everything into `dist/`. `npm run demo`: that, and serve it.
 - `.fox/test-unit`: Rust tests, clippy, rustfmt, types.
 - `.fox/test-e2e [FILE…]`: builds, then the Playwright tests in Chromium. Both print TAP.
 

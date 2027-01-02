@@ -5,8 +5,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "bash scripts/build.sh",
-    "demo": "npm run build && node scripts/serve.mjs",
+    "build:dist": "bash scripts/build.sh",
+    "demo": "npm run build:dist && node scripts/serve.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
