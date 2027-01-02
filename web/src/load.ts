@@ -1,4 +1,4 @@
-import { Loaded, library, type Pose } from "./wasm.js";
+import { Loaded, library, type Pose, STEPS } from "./wasm.js";
 
 /** The fields of a character (docs/format.md) that drawing it needs. */
 export interface CharacterFile {
@@ -51,6 +51,19 @@ export class Puppet {
 	/** How it is `ms` after the start of the motion. */
 	pose(ms: number): Pose {
 		return this.#loaded.pose(ms);
+	}
+
+	/** Where the points of the parts blurred at `ms` were shortly before: part number → places. */
+	trail(ms: number): Map<number, Float32Array> {
+		const { parts, points } = this.#loaded.trail(ms);
+		let from = 0;
+		return new Map(
+			Array.from(parts, (part) => {
+				const len = (this.character.parts[part]?.points.length ?? 0) * STEPS;
+				from += len;
+				return [part, points.subarray(from - len, from)];
+			}),
+		);
 	}
 }
 

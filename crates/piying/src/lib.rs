@@ -9,10 +9,14 @@ pub mod json;
 mod motion;
 mod puppet;
 pub mod read;
+mod skirt;
+mod soft;
 
-pub use character::{Bend, Bone, Character, Part, Picture};
-pub use motion::Motion;
-pub use puppet::{Pose, Puppet};
+pub use character::{Bend, Bone, Character, Part, Picture, Shape};
+pub use motion::{Motion, Move, Values};
+pub use puppet::{Pose, Puppet, Trail};
+pub use skirt::Skirt;
+pub use soft::Soft;
 
 /// What is wrong with the data, with the field it is in.
 #[derive(Clone, Debug, PartialEq, Eq)]

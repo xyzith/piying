@@ -1,13 +1,14 @@
 //! What the web player (web/src/wasm.ts) calls. Numbers and addresses only, so
 //! that it needs no generated code on the page's side.
 
-use piying::{Character, Motion, Pose, Puppet};
+use piying::{Character, Motion, Pose, Puppet, Trail};
 
 pub struct Loaded {
     puppet: Option<Puppet>,
     /// Why there is no puppet; empty when there is one.
     message: String,
     pose: Pose,
+    trail: Trail,
 }
 
 /// Memory for a text that is then given to `load`.
@@ -43,6 +44,7 @@ pub unsafe extern "C" fn load(
         puppet,
         message,
         pose: Pose::default(),
+        trail: Trail::default(),
     }))
 }
 
@@ -63,6 +65,14 @@ pub extern "C" fn pose(loaded: &mut Loaded, ms: f64) {
     }
 }
 
+/// Works out the places the blurred parts come from at `ms`.
+#[unsafe(no_mangle)]
+pub extern "C" fn trail(loaded: &mut Loaded, ms: f64) {
+    if let Some(puppet) = &loaded.puppet {
+        puppet.trail(ms, &mut loaded.trail);
+    }
+}
+
 macro_rules! list {
     ($at:ident, $len:ident, $($field:ident).+, $item:ty) => {
         #[unsafe(no_mangle)]
@@ -79,6 +89,8 @@ list!(message_at, message_len, message, u8);
 list!(points_at, points_len, pose.points, [f32; 2]);
 list!(joints_at, joints_len, pose.joints, [f32; 2]);
 list!(order_at, order_len, pose.order, u32);
+list!(trail_parts_at, trail_parts_len, trail.parts, u32);
+list!(trail_points_at, trail_points_len, trail.points, [f32; 2]);
 
 /// x and y.
 #[unsafe(no_mangle)]

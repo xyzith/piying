@@ -39,11 +39,12 @@ export class Player {
 	readonly #pieces: readonly Piece[];
 	/** What drew the last picture. */
 	#painter?: Painter;
+	#blur = true;
 	#time = 0;
 	/** The request for the next picture; undefined while it is paused. */
-	#frame?: number;
+	#frame: number | undefined;
 	/** When the picture before was drawn. */
-	#last?: number;
+	#last: number | undefined;
 
 	constructor(
 		puppet: Puppet,
@@ -58,7 +59,7 @@ export class Player {
 		this.#options = options;
 		this.#shown = shown;
 		this.#pieces = puppet.character.parts.map(({ points, triangles }, i) => ({
-			img: puppet.images[i],
+			img: puppet.images[i] as HTMLImageElement,
 			points,
 			triangles,
 		}));
@@ -90,6 +91,16 @@ export class Player {
 
 	set time(ms: number) {
 		this.#time = ms;
+		this.#draw();
+	}
+
+	/** Whether what the motion blurs is drawn so, or sharp. */
+	get blur() {
+		return this.#blur;
+	}
+
+	set blur(on: boolean) {
+		this.#blur = on;
 		this.#draw();
 	}
 
@@ -163,6 +174,7 @@ export class Player {
 				signal: this.#listeners.signal,
 			});
 		}
+		const trails = this.#blur ? this.#puppet.trail(this.#time) : undefined;
 		let from = 0;
 		const places = this.#pieces.map((piece) => {
 			const to = points.subarray(from, from + piece.points.length);
@@ -174,7 +186,11 @@ export class Player {
 				this.#canvas,
 				// `root` belongs to every place; it may be too big for their precision.
 				{ ...view, x: view.x - root[0], y: view.y - root[1] },
-				Array.from(order, (i) => ({ piece: this.#pieces[i], to: places[i] })),
+				Array.from(order, (i) => ({
+					piece: this.#pieces[i] as Piece,
+					to: places[i],
+					trail: trails?.get(i),
+				})),
 			),
 		);
 	}

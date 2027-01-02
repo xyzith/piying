@@ -98,6 +98,23 @@ function fan(corners) {
 	return { points, triangles };
 }
 
+/** Rows of points from one line to another, both from left to right. */
+function grid([a, b], [c, d], columns, rows) {
+	const between = (from, to, share) => from.map((v, i) => v + (to[i] - v) * share);
+	const points = [];
+	const triangles = [];
+	for (let row = 0; row <= rows; row++)
+		for (let column = 0; column <= columns; column++) {
+			const ends = [between(a, c, row / rows), between(b, d, row / rows)];
+			points.push(...between(...ends, column / columns).map(round));
+			if (!row || !column) continue;
+			const i = row * (columns + 1) + column;
+			const above = i - columns - 1;
+			triangles.push(above - 1, above, i - 1, above, i, i - 1);
+		}
+	return { points, triangles };
+}
+
 // -------------------------------------------------------------- characters
 
 const shade = (color, share) => color.map((v) => Math.round(v * share));
@@ -168,6 +185,45 @@ function makeDummy(folder, size) {
 	draw("head", headWidth, headHeight, colors.head, (u, v) =>
 		Math.hypot(u - cx, v - cy) <= r || neck(u, v) || nose(u, v));
 
+	// The skirt: waist and hem are its corners, the mesh is 1 px wider than it.
+	const waist = torso.hips + 2;
+	const hem = waist + 0.025 * unit;
+	const [waistY, hemY] = [-0.06 * unit, Math.max(0.29 * unit, torso.hips + 6)];
+	const [skirtX, skirtY] = [Math.ceil(hem) + 2, Math.ceil(-waistY) + 2];
+	const lines = (more) => [[waist, waistY - more], [hem, hemY + more]].map(([half, y]) =>
+		[-1, 1].map((way) => [skirtX + way * (half + more), skirtY + y].map(round)));
+	const [[back, front], [hemBack, hemFront]] = lines(0);
+	draw("skirt", 2 * skirtX, Math.ceil(skirtY + hemY) + 2, colors.skirt,
+		polygon([back, front, hemFront, hemBack]));
+	const skirt = {
+		joint: [skirtX, skirtY],
+		skirt: {
+			legs: ["thigh_near", "thigh_far"],
+			waist: [back, front],
+			hem: [hemBack, hemFront],
+			along: round(0.82 * hemY),
+			half: px(0.13),
+			most: 46,
+		},
+		...grid(...lines(1), 8, 6),
+	};
+
+	// The tail, drawn hanging straight down.
+	const tailBones = [1, 2, 3, 4].map((i) => `tail_${i}`);
+	const stretch = px(0.15);
+	const tailLength = tailBones.length * stretch;
+	const [thick, thin] = [0.05 * unit, 0.025 * unit];
+	const tailX = Math.ceil(thick) + 1;
+	const tailHeight = Math.ceil(tailX + tailLength + thin) + 1;
+	draw("tail", 2 * tailX, tailHeight, colors.tail,
+		limb(tailX, tailX, thick, tailX + tailLength, thin));
+	const ROWS = 24;
+	const tail = {
+		joint: [tailX, tailX],
+		tip: [tailX, round(tailX + tailLength)],
+		...strip(2 * tailX, Array.from({ length: ROWS + 1 }, (_, i) => (tailHeight * i) / ROWS)),
+	};
+
 	const shoulderAt = [0, -torso.length];
 	const side = (where) => [
 		{ name: `arm_${where}`, parent: "torso", at: shoulderAt },
@@ -193,15 +249,22 @@ function makeDummy(folder, size) {
 				{ name: "torso", parent: "pelvis", at: [0, 0] },
 				{ name: "head", parent: "torso", at: [0, round(-torso.length - torso.chest * 0.7)] },
 				{ name: "crown", parent: "head", at: [0, round(-head.neck - 1.5 * r)] },
+				// It points back, and is nearly straight: only then does a swing bend it into an S.
+				...tailBones.map((name, i) => i
+					? { name, parent: tailBones[i - 1], at: [0, stretch], angle: 2 }
+					: { name, parent: "pelvis", at: [round(-0.7 * torso.hips), px(-0.05)], angle: 62 }),
 				...side("far"),
 				...side("near"),
 			],
 		},
 		pictures,
 		parts: [
-			far.arm, far.leg, far.shoe, near.leg, near.shoe,
+			far.arm,
+			{ name: "tail", picture: "tail", bones: tailBones, ...tail },
+			far.leg, far.shoe, near.leg, near.shoe,
 			{ name: "torso", picture: "torso", bones: ["torso"], joint: [torsoX, shoulder + torso.length],
 				...strip(torsoWidth, [0, torsoHeight]) },
+			{ name: "skirt", picture: "skirt", bones: ["torso"], ...skirt },
 			{ name: "head", picture: "head", bones: ["head"], joint: [cx, headHeight - r * 0.42],
 				...strip(headWidth, [0, headHeight]) },
 			near.arm,
@@ -216,6 +279,8 @@ makeDummy("dummy", {
 	head: { radius: 31, neck: 26 },
 	colors: {
 		torso: [74, 124, 196],
+		skirt: [200, 88, 96],
+		tail: [226, 150, 70],
 		legs: [58, 92, 158],
 		arms: [126, 170, 228],
 		head: [232, 190, 150],
@@ -228,6 +293,8 @@ makeDummy("dummy-small", {
 	head: { radius: 42, neck: 20 },
 	colors: {
 		torso: [214, 120, 72],
+		skirt: [84, 104, 160],
+		tail: [110, 72, 56],
 		legs: [158, 82, 52],
 		arms: [240, 168, 110],
 		head: [240, 206, 168],

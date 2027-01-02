@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests (TAP): the Rust tests, clippy and the types of the web player.
+# Unit tests (TAP): the Rust tests, clippy, the types of the web player, and whether
+# its WebAssembly fits the Rust.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -28,6 +29,7 @@ if ((code != 0)); then
 fi
 check "clippy" cargo clippy --workspace --all-targets -- -D warnings
 check "rustfmt" cargo fmt --check
+check "piying.wasm is made from these sources" bash scripts/build-wasm.sh --check
 check "types of the web player" npm run --silent typecheck
 echo "1..$n"
 echo "# pass $pass"

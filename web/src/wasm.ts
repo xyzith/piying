@@ -20,6 +20,11 @@ interface Exports {
 	joints_len(loaded: number): number;
 	order_at(loaded: number): number;
 	order_len(loaded: number): number;
+	trail(loaded: number, ms: number): void;
+	trail_parts_at(loaded: number): number;
+	trail_parts_len(loaded: number): number;
+	trail_points_at(loaded: number): number;
+	trail_points_len(loaded: number): number;
 }
 
 /** How the character is at one time. `root` is to be added to every place. */
@@ -33,6 +38,9 @@ export interface Pose {
 	/** x, y of the joint of each bone. */
 	joints: Float32Array<ArrayBuffer>;
 }
+
+/** How many earlier times `trail` gives for each part: `Trail::STEPS`. */
+export const STEPS = 8;
 
 let rust: Promise<Exports> | undefined;
 
@@ -91,20 +99,32 @@ export class Loaded {
 		const rust = this.#rust;
 		const at = this.#at;
 		rust.pose(at, ms);
-		// Copies: the memory is used again for the next pose, and moves when it grows.
-		const { buffer } = rust.memory;
-		const pairs = (from: number, len: number) =>
-			new Float32Array(buffer, from, len * 2).slice();
-		const [x, y] = new Float64Array(buffer, rust.root_at(at), 2);
+		const [x = 0, y = 0] = new Float64Array(rust.memory.buffer, rust.root_at(at), 2);
 		return {
 			root: [x, y],
-			points: pairs(rust.points_at(at), rust.points_len(at)),
-			order: new Uint32Array(
-				buffer,
-				rust.order_at(at),
-				rust.order_len(at),
-			).slice(),
-			joints: pairs(rust.joints_at(at), rust.joints_len(at)),
+			points: this.#pairs(rust.points_at(at), rust.points_len(at)),
+			order: this.#numbers(rust.order_at(at), rust.order_len(at)),
+			joints: this.#pairs(rust.joints_at(at), rust.joints_len(at)),
 		};
+	}
+
+	/** Where the points of each blurred part were shortly before, the latest time first. */
+	trail(ms: number): { parts: Uint32Array; points: Float32Array } {
+		const rust = this.#rust;
+		const at = this.#at;
+		rust.trail(at, ms);
+		return {
+			parts: this.#numbers(rust.trail_parts_at(at), rust.trail_parts_len(at)),
+			points: this.#pairs(rust.trail_points_at(at), rust.trail_points_len(at)),
+		};
+	}
+
+	// Copies: the memory is used again for the next pose, and moves when it grows.
+	#pairs(at: number, len: number) {
+		return new Float32Array(this.#rust.memory.buffer, at, len * 2).slice();
+	}
+
+	#numbers(at: number, len: number) {
+		return new Uint32Array(this.#rust.memory.buffer, at, len).slice();
 	}
 }

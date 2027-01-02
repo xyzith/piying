@@ -275,12 +275,12 @@ fn a_wrong_character_names_the_field() {
         (
             r#"["shin"]"#,
             "[]",
-            "parts[1].bones: expected one or two bones",
+            "parts[1].bones: expected at least one bone",
         ),
         (
             r#"["thigh", "shin"]"#,
             r#"["hip", "shin"]"#,
-            r#"parts[0].bones: "shin" does not hang on "hip""#,
+            r#"parts[0].bones[1]: "shin" does not hang on "hip""#,
         ),
         (
             r#"["thigh", "shin"]"#,

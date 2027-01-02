@@ -2,9 +2,10 @@
 //! at every key. What its page takes is in that repo, in art/motion.md.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::Path;
 
-use piying::{Pose, Puppet};
+use piying::{Character, Pose, Puppet};
 
 use crate::legs::bounds;
 use crate::{Failure, of_file, quoted, round, write};
@@ -134,6 +135,12 @@ struct Frame {
 impl Film {
     fn new(puppet: &Puppet, across: Option<f64>) -> Result<Self, Failure> {
         let motion = puppet.motion();
+        let places = places_of(puppet.character());
+        // Those of parts that are not drawn are somewhere, and do not count.
+        let drawn = |points: &[[f64; 2]], order: &[u32]| {
+            let parts = order.iter().map(|&part| places[part as usize].clone());
+            bounds(parts.flat_map(|part| points[part].iter().copied()))
+        };
         let mut pose = Pose::default();
         let mut at = |ms: f64| {
             puppet.pose(ms, &mut pose);
@@ -143,7 +150,8 @@ impl Film {
             (points, pose.order.clone())
         };
         let travel = motion.travel().map(|v| v * puppet.character().unit());
-        let [_, _, front, _] = bounds(at(0.0).0);
+        let (points, order) = at(0.0);
+        let [_, _, front, _] = drawn(&points, &order);
         let end = match across {
             None => (motion.ms().round() as usize).max(1),
             Some(_) if travel[0] <= 0.0 => {
@@ -152,17 +160,20 @@ impl Film {
                 ));
             }
             Some(width) => {
-                let gone = |&ms: &usize| bounds(at(ms as f64).0)[0] >= front + width;
+                let gone = |&ms: &usize| {
+                    let (points, order) = at(ms as f64);
+                    drawn(&points, &order)[0] >= front + width
+                };
                 let end = (0..=LONGEST).step_by(EVERY).find(gone);
                 end.ok_or_else(|| {
                     Failure("--across: it takes longer than 10 minutes, too slow".into())
                 })?
             }
         };
-        let times = times(motion, end, across.is_some())?;
-
-        // The last key of a crossing is the end itself, and stays for one more.
-        let stop = if across.is_some() { end + EVERY } else { end };
+        // The last key of what does not go on is the end itself, and stays for one more.
+        let ends = across.is_some() || !motion.loops();
+        let times = times(motion, end, ends)?;
+        let stop = if ends { end + EVERY } else { end };
         let mut frames = Vec::new();
         for (i, &ms) in times.iter().enumerate() {
             let (mut points, order) = at(ms as f64);
@@ -174,13 +185,16 @@ impl Film {
             frames.push(Frame {
                 ms: next.unwrap_or(&stop) - ms,
                 // It does not run back through the picture.
-                tween: next.is_some() || across.is_none(),
+                tween: next.is_some() || !ends,
                 order,
                 points,
             });
         }
         // The ground is in the picture too.
-        let all = frames.iter().flat_map(|f| f.points.iter().copied());
+        let all = frames.iter().flat_map(|f| {
+            let [left, top, right, bottom] = drawn(&f.points, &f.order);
+            [[left, top], [right, bottom]]
+        });
         let [left, top, right, bottom] = bounds(all.chain([[0.0, 0.0]]));
         let (left, width) = match across {
             Some(width) => (front, width),
@@ -228,19 +242,12 @@ impl Film {
             let corners = part.triangles.as_flattened();
             format!("{name}:{{\"points\":[{points}],\"triangles\":{corners:?}}}")
         });
-        // Where the points of each part begin.
-        let mut count = 0;
-        let begins: Vec<usize> = (parts.iter())
-            .map(|part| {
-                count += part.points.len();
-                count - part.points.len()
-            })
-            .collect();
+        let places = places_of(puppet.character());
         let frames = self.frames.iter().enumerate().map(|(i, frame)| {
             let layers = frame.order.iter().map(|&part| {
                 let part = part as usize;
-                let (from, name) = (begins[part], quoted(&pictures[part].0));
-                let to = list(&frame.points[from..from + parts[part].points.len()]);
+                let name = quoted(&pictures[part].0);
+                let to = list(&frame.points[places[part].clone()]);
                 format!("{{\"picture\":{name},\"to\":[{to}]}}")
             });
             format!("\"f{i}\":[{}]", layers.collect::<Vec<_>>().join(","))
@@ -254,18 +261,32 @@ impl Film {
             };
             format!("{{\"frame\":\"f{i}\",\"ms\":{ms}{tween}}}")
         });
+        let loops = match puppet.motion().loops() {
+            true => format!(",\"loop\":[0,{}]", self.frames.len()),
+            false => String::new(),
+        };
         let lines = |all: Vec<String>| all.join(",\n");
         format!(
-            "{{\"width\":{},\"height\":{},\"loop\":[0,{}],\n\"pictures\":{{\n{}\n}},\n\
+            "{{\"width\":{},\"height\":{}{loops},\n\"pictures\":{{\n{}\n}},\n\
              \"frames\":{{\n{}\n}},\n\"keys\":[{}]}}\n",
             self.width,
             self.height,
-            self.frames.len(),
             lines(meshes.collect()),
             lines(frames.collect()),
             keys.collect::<Vec<_>>().join(",")
         )
     }
+}
+
+/// Where the points of each part are in the list of all.
+fn places_of(character: &Character) -> Vec<Range<usize>> {
+    let mut end = 0;
+    let parts = character.parts().iter().map(|part| {
+        let from = end;
+        end += part.points.len();
+        from..end
+    });
+    parts.collect()
 }
 
 /// When the keys are, in whole ms: evenly from the start to the end, and where the order
@@ -302,8 +323,8 @@ fn times(motion: &piying::Motion, end: usize, last: bool) -> Result<Vec<usize>, 
 
 #[cfg(test)]
 mod tests {
+    use piying::Motion;
     use piying::json::{self, Json};
-    use piying::{Character, Motion};
 
     use super::*;
     use crate::gait::{
@@ -479,6 +500,28 @@ mod tests {
             (refused, drawn.as_slice(), good),
             ([true; 3], &b"drawn"[..], true)
         );
+    }
+
+    #[test]
+    fn a_motion_that_plays_once_stays_at_its_end_and_hidden_parts_take_no_room() {
+        let character = r#"{"skeleton":{"unit":100,"bones":[{"name":"body","at":[0,-50]}]},
+            "pictures":{"p":"p.png"},"parts":[
+            {"name":"p","picture":"p","bones":["body"],"joint":[0,0],
+            "points":[0,0,9,0,0,9],"triangles":[0,1,2]},
+            {"name":"q","instead_of":"p","picture":"p","bones":["body"],"joint":[0,0],
+            "points":[0,0,900,0,0,9],"triangles":[0,1,2]}]}"#;
+        let motion = r#"{"motion":{"ms":100,"root":[{"ms":0,"to":[0,0]},{"ms":100,"to":[1,0]}]}}"#;
+        let (character, motion) = (Character::parse(character), Motion::parse(motion));
+        let puppet = Puppet::new(character.unwrap(), motion.unwrap()).unwrap();
+        let film = Film::new(&puppet, None).unwrap();
+        assert_eq!(film.width, 109.0);
+        let (last, before) = film.frames.split_last().unwrap();
+        assert_eq!(before.iter().map(|frame| frame.ms).sum::<usize>(), 100);
+        assert!(!last.tween && before.iter().all(|frame| frame.tween));
+        assert_eq!(last.points[0][0], 100.0);
+        let pictures = ["p.png", "q.png"].map(|name| (name.into(), Vec::new()));
+        let json = film.json(&puppet, &pictures);
+        assert!(!json.contains("loop") && json::parse(&json).is_ok());
     }
 
     #[test]

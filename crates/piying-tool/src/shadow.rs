@@ -57,7 +57,7 @@ mod tests {
             let numbers = Numbers::parse(numbers).unwrap();
             let motion = Motion::parse(&gait::make(&character, &numbers).unwrap()).unwrap();
             let puppet = Puppet::new(character.clone(), motion).unwrap();
-            let samples = check::samples(&puppet, &legs);
+            let samples = check::samples(&puppet, &legs, None);
             let Json::Object(file) = json::parse(&make(&puppet, &legs, &samples)).unwrap() else {
                 panic!("no object");
             };

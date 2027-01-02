@@ -110,6 +110,10 @@ impl<'a> Field<'a> {
         }
     }
 
+    pub fn is_null(&self) -> bool {
+        matches!(self.value, Json::Null)
+    }
+
     pub fn string(&self) -> Result<&'a str, Error> {
         match self.value {
             Json::String(s) => Ok(s),

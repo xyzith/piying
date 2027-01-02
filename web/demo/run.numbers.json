@@ -2,13 +2,17 @@
 	"ms": 640,
 	"step": 1.1,
 	"ground": 0.36,
-	"ahead": -0.02,
-	"height": 0.9,
+	"ahead": -0.1,
+	"height": 0.94,
 	"bounce": 0.05,
 	"lean": 12,
 	"sway": 2,
-	"foot": { "land": 8, "leave": 50 },
+	"foot": { "land": 8, "leave": 40 },
 	"knee": { "lift": 50, "bend": 100 },
 	"arm": { "swing": 42 },
-	"elbow": { "bend": 85, "swing": 15 }
+	"elbow": { "bend": 85, "swing": 15 },
+	"stretch": 0.006,
+	"soft": { "tail": { "hang": [0, 0], "swing": [9, 24], "late": [0, 145] } },
+	"hem": { "skirt": { "late": 32 } },
+	"blur": { "long": 30, "parts": ["arm_near", "arm_far", "leg_near", "leg_far", "shoe_near", "shoe_far", "tail"] }
 }

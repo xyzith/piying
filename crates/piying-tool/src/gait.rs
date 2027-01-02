@@ -1,13 +1,14 @@
 //! Makes a run or a walk. First where each foot is, then the angles of the leg
 //! that reach it, so a foot on the ground cannot slide.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use piying::{Character, Motion, Puppet};
 
-use crate::legs::{self, Leg, Pair, SIDES, length, turn};
-use crate::numbers::{Follow, Numbers};
-use crate::{Failure, check, quoted, round};
+use crate::legs::{self, Leg, Pair, SIDES, Stand, length, turn};
+use crate::numbers::{self, Follow, Numbers, along, share};
+use crate::text::{self, Track, key};
+use crate::{Failure, check, round};
 
 /// How many keys a round has, besides those where a foot lands or leaves.
 const KEYS: usize = 64;
@@ -28,10 +29,7 @@ const MATCHED: f64 = 0.5;
 /// The text of a motion that has passed the check.
 pub fn make(character: &Character, numbers: &Numbers) -> Result<String, Failure> {
     let gait = Gait::new(character, numbers)?;
-    let text = gait.motion()?;
-    let puppet = Puppet::new(character.clone(), Motion::parse(&text)?)?;
-    check::problems(&puppet, &gait.legs, &check::samples(&puppet, &gait.legs))?;
-    Ok(text)
+    check::passed(gait.motion()?, character, &gait.legs, None)
 }
 
 /// An angle over the round, from 0 to 1.
@@ -48,10 +46,6 @@ struct Gait<'a> {
     others: Vec<(usize, Angle<'a>)>,
 }
 
-/// How a leg stands: where thigh and shin point, clockwise from straight down
-/// (the shin against the thigh), and the foot against the shin, in radians.
-type Stand = [f64; 3];
-
 impl<'a> Gait<'a> {
     fn new(character: &'a Character, numbers: &'a Numbers) -> Result<Self, Failure> {
         let legs = legs::find(character)?;
@@ -64,17 +58,8 @@ impl<'a> Gait<'a> {
             others: Vec::new(),
         };
         gait.add_others()?;
-        for leg in &gait.legs {
-            let bones = character.bones();
-            let moves = |i: &usize| gait.others.iter().any(|(moved, _)| moved == i);
-            if let Some(above) = legs::above(bones, leg.thigh).find(moves) {
-                let [thigh, above] = [leg.thigh, above].map(|i| &bones[i].name);
-                return Err(format!(
-                    "skeleton.bones: {thigh:?} may not hang on {above:?}, which moves"
-                )
-                .into());
-            }
-        }
+        let moves = |bone: usize| gait.others.iter().any(|(moved, _)| *moved == bone);
+        legs::hang_still(character, &gait.legs, moves)?;
         Ok(gait)
     }
 
@@ -102,10 +87,7 @@ impl<'a> Gait<'a> {
         for (side, later) in SIDES.iter().zip([0.0, 0.5]) {
             let arm = legs::bone(character, &format!("arm_{side}"))?;
             let forearm = legs::hanging(character, &format!("forearm_{side}"), arm)?;
-            // Furthest back between the thigh at its highest and half a round after
-            // the foot leaves, which is when the other leg is furthest back.
-            let back = n.ground + (RAISED * (1.0 - n.ground) + 0.5) / 2.0;
-            let swing = move |p: f64| (TAU * (p + later - back)).cos();
+            let swing = move |p: f64| arm_back(n, p + later);
             let [arm_rest, forearm_rest] = [arm, forearm].map(|i| bones[i].angle);
             let upper = move |p| n.arm_swing * swing(p) - arm_rest;
             // The forearm a little later.
@@ -113,18 +95,44 @@ impl<'a> Gait<'a> {
             self.others.push((arm, Box::new(upper)));
             self.others.push((forearm, Box::new(lower)));
         }
+        for soft in &n.soft {
+            let field = format!("soft.{}", soft.part);
+            let chain = numbers::soft(character, &field, &soft.part)?;
+            // The whole angle at each bone; it hangs on the one before.
+            let angle = move |i: usize, p: f64| {
+                let share = share(i, chain);
+                let [hang, swing, late] =
+                    [soft.hang, soft.swing, soft.late].map(|ends| along(&ends, share));
+                hang - swing * rise(n, p - late / n.ms)
+            };
+            for (i, &bone) in chain.iter().enumerate() {
+                if self.is_moved(bone) {
+                    let name = &bones[bone].name;
+                    let why = format!("{field}: the tool moves the bone {name:?} already");
+                    return Err(why.into());
+                }
+                let before = move |p| if i == 0 { 0.0 } else { angle(i - 1, p) };
+                self.others
+                    .push((bone, Box::new(move |p| angle(i, p) - before(p))));
+            }
+        }
         for follow in &n.follow {
             let problem = |what: &str| Failure::from(format!("follow.{}: {what}", follow.bone));
             let bone = bones.iter().position(|b| b.name == follow.bone);
             let bone = bone.ok_or_else(|| problem("the character has no such bone"))?;
-            let of_leg = |leg: &Leg| [leg.thigh, leg.shin, leg.foot].contains(&bone);
-            if self.legs.iter().any(of_leg) || self.others.iter().any(|(i, _)| *i == bone) {
+            if self.is_moved(bone) {
                 return Err(problem("the tool moves this bone already"));
             }
             self.others
                 .push((bone, Box::new(move |p| swing_out(follow, p))));
         }
         Ok(())
+    }
+
+    /// Whether a bone has its angles already.
+    fn is_moved(&self, bone: usize) -> bool {
+        let of_leg = |leg: &Leg| [leg.thigh, leg.shin, leg.foot].contains(&bone);
+        self.legs.iter().any(of_leg) || self.others.iter().any(|(i, _)| *i == bone)
     }
 
     /// How far a hip is above the ground, in px.
@@ -134,8 +142,7 @@ impl<'a> Gait<'a> {
 
     fn root_y(&self, p: f64) -> f64 {
         let n = self.numbers;
-        let hips = (self.legs[0].hip[1] + self.legs[1].hip[1]) / 2.0;
-        -(n.height + n.bounce / 2.0 * rise(n, p)) * self.leg - hips
+        -(n.height + n.bounce / 2.0 * rise(n, p)) * self.leg - legs::hips(&self.legs)
     }
 
     /// The foot on the ground, `p` rounds after it landed: the way from the hip to
@@ -150,18 +157,11 @@ impl<'a> Gait<'a> {
         } else if q > rising {
             angle += n.leave.to_radians() * ((q - rising) / (1.0 - rising)).powi(2);
         }
-        // Flat on the ground the ankle is there; the sole lies the same way from it always.
+        // Flat on the ground the ankle is there.
         let ankle = (n.step * n.ground + n.ahead) * self.leg;
-        let (from, [flat_x, _]) = leg.roll.on(leg.roll.flat);
-        let (to, [x, y]) = leg.roll.on(angle);
+        let (rolled, [_, down]) = leg.roll.ankle(angle);
         let hip = 2.0 * n.step * p * self.leg;
-        (
-            [
-                ankle + flat_x + to - from - x - hip,
-                self.height(leg, p) - y,
-            ],
-            angle,
-        )
+        ([ankle + rolled - hip, self.height(leg, p) - down], angle)
     }
 
     /// The leg `p` rounds after its foot landed, and how many px it is too short.
@@ -169,7 +169,7 @@ impl<'a> Gait<'a> {
         let n = self.numbers;
         let on_ground = |p: f64| {
             let (ankle, foot) = self.on_ground(leg, p);
-            reach(leg, ankle, foot)
+            leg.reach_to(ankle, foot)
         };
         if p <= n.ground + 1e-9 {
             return on_ground(p);
@@ -216,7 +216,7 @@ impl<'a> Gait<'a> {
         let clear = CLEAR * (1.0 - (2.0 * u - 1.0).powi(4)) * self.leg;
         let most = self.height(leg, p) - clear - leg.roll.on(angle).1[1];
         ankle[1] = ankle[1].min(most);
-        (reach(leg, ankle, angle).0, 0.0)
+        (leg.reach_to(ankle, angle).0, 0.0)
     }
 
     /// When the keys are, in rounds.
@@ -261,7 +261,7 @@ impl<'a> Gait<'a> {
                 if missing > worst.0 {
                     worst = (missing, p);
                 }
-                for (angles, angle) in angles.iter_mut().zip(against_rest(leg, stand)) {
+                for (angles, angle) in angles.iter_mut().zip(leg.against_rest(stand)) {
                     angles.push(angle.to_degrees());
                 }
             }
@@ -284,65 +284,121 @@ impl<'a> Gait<'a> {
         let root: Vec<String> = (times.iter())
             .map(|&p| {
                 let to = [travel * p, self.root_y(p) / unit].map(|v| round(v, 5));
-                format!(r#"{{"ms":{},"to":{to:?}}}"#, ms(p))
+                key(ms(p), "to", format_args!("{to:?}"))
             })
             .collect();
         let angles = moved.iter().map(|(bone, angles)| {
             let mut before = 0.0;
-            let keys: Vec<String> = (times.iter().zip(angles))
-                .map(|(&p, angle)| {
-                    // The short way round from the key before.
-                    before = angle - 360.0 * ((angle - before) / 360.0).round();
-                    format!(r#"{{"ms":{},"angle":{}}}"#, ms(p), round(before, 2))
-                })
-                .collect();
-            format!("{}:[{}]", quoted(&bones[*bone].name), keys.join(","))
+            let keys = (times.iter().zip(angles)).map(|(&p, angle)| {
+                // The short way round from the key before.
+                before = angle - 360.0 * ((angle - before) / 360.0).round();
+                key(ms(p), "angle", round(before, 2))
+            });
+            (bones[*bone].name.clone(), keys.collect())
         });
-        Ok(format!(
-            "{{\"motion\":{{\"ms\":{},\"loop\":true,\"travel\":[{},0],\n\"root\":[{}],\n\
-             \"bones\":{{\n{}\n}}}}}}\n",
+        let mut fields = vec![("bones", angles.collect())];
+        fields.extend(self.around(&times));
+        let head = format!(
+            "\"ms\":{},\"loop\":true,\"travel\":[{},0]",
             n.ms,
-            round(travel, 5),
-            root.join(","),
-            angles.collect::<Vec<_>>().join(",\n")
-        ))
+            round(travel, 5)
+        );
+        if !n.hem.is_empty() {
+            // The hem is where the waist was, which only the whole motion tells.
+            let motion = Motion::parse(&text::motion(&head, &root, &fields))?;
+            let puppet = Puppet::new(self.character.clone(), motion)?;
+            fields.push(("hems", self.hems(&puppet, &times)?));
+        }
+        fields.push(("blur", self.blur()?));
+        Ok(text::motion(&head, &root, &fields))
     }
+
+    /// What moves besides the bones.
+    fn around(&self, times: &[f64]) -> [(&'static str, Vec<Track>); 2] {
+        let n = self.numbers;
+        let units = self.leg / self.character.unit();
+        let keys = |name: &str, value: &dyn Fn(f64) -> String| -> Vec<String> {
+            (times.iter())
+                .map(|&p| key(round(p * n.ms, 3), name, value(p)))
+                .collect()
+        };
+        let to = |value: &dyn Fn(f64) -> Pair| {
+            let text = |p| format!("{:?}", value(p).map(|v| round(v * units, 5)));
+            keys("to", &text)
+        };
+        let stretch = n.stretch.iter().map(|share| {
+            let by = |p| round(1.0 + share * rise(n, p), 5).to_string();
+            ("torso".into(), keys("by", &by))
+        });
+        let shoulder = n.shoulder.iter().map(|swing| {
+            let keys = to(&|p| [-swing * arm_back(n, p), 0.0]);
+            ("shoulder".into(), keys)
+        });
+        let loose = n.loose.iter().map(|loose| {
+            let keys = to(&|p| {
+                let rise = rise(n, p - loose.late / n.ms);
+                [0, 1].map(|i| loose.at[i] - loose.swing[i] * rise)
+            });
+            (loose.name.clone(), keys)
+        });
+        [
+            ("stretch", stretch.collect()),
+            ("loose", shoulder.chain(loose).collect()),
+        ]
+    }
+
+    fn hems(&self, puppet: &Puppet, times: &[f64]) -> Result<Vec<Track>, Failure> {
+        let n = self.numbers;
+        let track = |(name, late): &(String, f64)| {
+            let part = numbers::skirt(self.character, &format!("hem.{name}"), name)?;
+            let edges = |ms: f64| puppet.skirt_edges(part, ms).expect("it is a skirt");
+            let keys = times.iter().map(|p| p * n.ms).map(|ms| {
+                let [then, now] = [edges(ms - late), edges(ms)];
+                let turn = [0, 1].map(|end| round(then[end] - now[end], 2));
+                key(round(ms, 3), "turn", format_args!("{turn:?}"))
+            });
+            Ok((name.clone(), keys.collect()))
+        };
+        n.hem.iter().map(track).collect()
+    }
+
+    fn blur(&self) -> Result<Vec<Track>, Failure> {
+        let n = self.numbers;
+        let Some(blur) = &n.blur else {
+            return Ok(Vec::new());
+        };
+        blur.tracks(self.character, &self.legs, |leg| {
+            // Sharp on the ground. Once it has left, what is smeared is only the way
+            // since then.
+            let lands = [0.0, 0.5][leg] * n.ms;
+            let air = (1.0 - n.ground) * n.ms;
+            let long = blur.long.min(air - 1.0).max(0.0);
+            let mut keys = [
+                (0.0, 0.0, ""),
+                (n.ground * n.ms, 0.0, ""),
+                (n.ground * n.ms + long, long, r#","hold":true"#),
+            ]
+            .map(|(since, long, hold)| (round((lands + since) % n.ms, 3), long, hold));
+            keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let keys = keys.map(|(ms, long, hold)| format!(r#"{{"ms":{ms},"long":{long}{hold}}}"#));
+            keys.into()
+        })
+    }
+}
+
+/// Where an arm is between furthest in front, -1, and furthest back, 1, `p` rounds after
+/// the foot on its side landed.
+fn arm_back(n: &Numbers, p: f64) -> f64 {
+    // Furthest back between the thigh at its highest and half a round after the foot
+    // leaves, which is when the other leg is furthest back.
+    let back = n.ground + (RAISED * (1.0 - n.ground) + 0.5) / 2.0;
+    (TAU * (p - back)).cos()
 }
 
 /// Where the body is between its lowest and its highest, from -1 to 1.
 fn rise(n: &Numbers, p: f64) -> f64 {
     let wave = (2.0 * TAU * (p - n.ground / 2.0)).cos();
     if n.ground < 0.5 { -wave } else { wave }
-}
-
-/// The leg whose ankle is at a place from the hip, with the knee to the front, and how
-/// many px it is too short for that; then it points there.
-fn reach(leg: &Leg, ankle: Pair, foot: f64) -> (Stand, f64) {
-    let [upper, lower] = [leg.knee, leg.ankle].map(length);
-    let far = length(ankle);
-    let d = far.clamp((upper - lower).abs().max(1e-6), upper + lower);
-    let corner = |a: f64, b: f64, c: f64| {
-        ((a * a + b * b - c * c) / (2.0 * a * b))
-            .clamp(-1.0, 1.0)
-            .acos()
-    };
-    let thigh = (-ankle[0]).atan2(ankle[1]) - corner(upper, d, lower);
-    let shin = PI - corner(upper, lower, d);
-    (
-        [thigh, shin, foot - thigh - shin],
-        (far - leg.reach()).max(0.0),
-    )
-}
-
-/// The angles of the three bones against those they hang on, in radians: a bone need
-/// not point straight down when it has not turned.
-fn against_rest(leg: &Leg, [thigh, shin, foot]: Stand) -> [f64; 3] {
-    let [upper, lower] = [leg.knee, leg.ankle].map(|[x, y]| (-x).atan2(y));
-    [
-        thigh - upper - leg.turned,
-        shin - lower + upper,
-        foot + lower,
-    ]
 }
 
 /// From `a` to `b` while `t` goes from 0 to 1, standing still at both ends.
@@ -396,8 +452,35 @@ pub mod tests {
         )
     }
 
-    pub const RUN: &str = include_str!("../../../web/demo/run.numbers.json");
-    pub const WALK: &str = include_str!("../../../web/demo/walk.numbers.json");
+    /// Those of the demo, without what needs more than bones.
+    pub const RUN: &str = r#"{
+    "ms": 640,
+    "step": 1.1,
+    "ground": 0.36,
+    "ahead": -0.02,
+    "height": 0.9,
+    "bounce": 0.05,
+    "lean": 12,
+    "sway": 2,
+    "foot": { "land": 8, "leave": 50 },
+    "knee": { "lift": 50, "bend": 100 },
+    "arm": { "swing": 42 },
+    "elbow": { "bend": 85, "swing": 15 }
+}"#;
+    pub const WALK: &str = r#"{
+    "ms": 1000,
+    "step": 0.55,
+    "ground": 0.62,
+    "ahead": 0.03,
+    "height": 0.967,
+    "bounce": 0.044,
+    "lean": 3,
+    "sway": 1.2,
+    "foot": { "land": 17, "leave": 46 },
+    "knee": { "lift": 25, "bend": 62 },
+    "arm": { "swing": 24 },
+    "elbow": { "bend": 26, "swing": 14 }
+}"#;
 
     #[test]
     fn the_torso_leans_as_the_numbers_say_and_the_head_stays_level() {
@@ -456,6 +539,74 @@ pub mod tests {
     }
 
     #[test]
+    fn soft_things_are_late_and_a_leg_is_sharp_on_the_ground() {
+        let text = text(SHOE)
+            .replacen(
+                r#""bones":["#,
+                r#""bones":[{"name":"tail_1","at":[-5,-90]},
+                {"name":"tail_2","parent":"tail_1","at":[-20,0]},
+                {"name":"tail_3","parent":"tail_2","at":[-20,0]},"#,
+                1,
+            )
+            .replace(
+                r#""parts":["#,
+                r#""parts":[{"name":"tail","picture":"p","bones":["tail_1","tail_2","tail_3"],
+                "joint":[60,5],"tip":[0,5],"points":[60,0,60,10,0,5],"triangles":[0,1,2]},
+                {"name":"leg","picture":"p","bones":["shin_near"],"joint":[0,0],
+                "loose":{"hair":[0,1,1]},"points":[0,0,9,0,0,40],"triangles":[0,1,2]},
+                {"name":"skirt","picture":"p","bones":["torso"],"joint":[50,0],
+                "skirt":{"legs":["thigh_near","thigh_far"],"waist":[[30,0],[70,0]],
+                "hem":[[25,40],[75,40]],"along":30,"half":10,"most":70},
+                "points":[30,0,70,0,25,40],"triangles":[0,1,2]},"#,
+            );
+        let character = Character::parse(&text).unwrap();
+        let run = |late: [u32; 3]| {
+            let [tail, hair, hem] = late;
+            let more = format!(
+                r#""soft":{{"tail":{{"hang":[3,5],"swing":[9,24],"late":[0,{tail}]}}}},
+                "loose":{{"hair":{{"at":[0.01,0],"swing":[0,0.02],"late":{hair}}}}},
+                "hem":{{"skirt":{{"late":{hem}}}}},
+                "blur":{{"long":30,"parts":["tail","leg"]}},"ms""#
+            );
+            let numbers = Numbers::parse(&RUN.replacen(r#""ms""#, &more, 1)).unwrap();
+            let motion = Motion::parse(&make(&character, &numbers).unwrap()).unwrap();
+            Puppet::new(character.clone(), motion).unwrap()
+        };
+        let [at_once, later] = [[0, 0, 0], [144, 64, 32]].map(run);
+        // The whole angle of the tip, which hangs on the two before it.
+        let tip = |puppet: &Puppet, ms: f64| -> f64 {
+            let bones = puppet.motion().values(ms).bones;
+            let tail = bones.iter().filter(|(name, _)| name.starts_with("tail_"));
+            tail.map(|(_, angle)| angle).sum()
+        };
+        let hair = |puppet: &Puppet, ms: f64| puppet.motion().values(ms).loose[0].1[1];
+        let tips = || (0..640).map(|ms| tip(&later, f64::from(ms)));
+        let (least, most) = (tips().fold(99.0, f64::min), tips().fold(-99.0, f64::max));
+        assert!((least + 19.0).abs() < 0.2 && (most - 29.0).abs() < 0.2);
+        let mut turned = 0.0_f64;
+        for ms in (0..40).map(|i| f64::from(i) * 16.0) {
+            assert!((tip(&later, ms + 144.0) - tip(&at_once, ms)).abs() < 0.2);
+            assert!((hair(&later, ms + 64.0) - hair(&at_once, ms)).abs() < 1e-3);
+            // The hem is where the waist was.
+            let [then, now] = [ms - 32.0, ms].map(|ms| later.skirt_edges(2, ms).unwrap());
+            let turn = later.motion().values(ms).hems[0].1;
+            for end in [0, 1] {
+                assert!((now[end] + turn[end] - then[end]).abs() < 0.5, "{ms} ms");
+                turned = turned.max(turn[end].abs());
+            }
+        }
+        assert!(turned > 3.0, "{turned}");
+
+        // The near foot stands from 0 to 230 ms.
+        let mut trail = piying::Trail::default();
+        for ms in (0..40).map(|i| f64::from(i) * 16.0) {
+            later.trail(ms, &mut trail);
+            assert!(trail.parts.contains(&0), "the tail at {ms} ms");
+            assert_eq!(trail.parts.contains(&1), ms > 230.0, "the leg at {ms} ms");
+        }
+    }
+
+    #[test]
     fn the_feet_stand_and_leave_as_the_numbers_say() {
         // A shoe with its tip off the ground, and a bare foot that is flat.
         for tip in [6.0, 10.0] {
@@ -464,7 +615,7 @@ pub mod tests {
                 let numbers = Numbers::parse(text).unwrap();
                 let motion = Motion::parse(&make(&character, &numbers).unwrap()).unwrap();
                 let puppet = Puppet::new(character.clone(), motion).unwrap();
-                let samples = check::samples(&puppet, &legs::find(&character).unwrap());
+                let samples = check::samples(&puppet, &legs::find(&character).unwrap(), None);
                 let share = |stand: &dyn Fn(bool, bool) -> bool| {
                     let those = samples
                         .iter()

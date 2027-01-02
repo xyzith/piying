@@ -1,5 +1,7 @@
 //! The legs of a character: which bones they are, and how a foot rolls.
 
+use std::f64::consts::PI;
+
 use piying::{Bone, Character, Motion, Pose, Puppet};
 
 use crate::Failure;
@@ -35,11 +37,51 @@ impl Leg {
     pub fn length(&self) -> f64 {
         self.reach() + self.roll.on(self.roll.flat).1[1]
     }
+
+    /// The leg whose ankle is at a place from the hip, with the knee to the front, and
+    /// how many px it is too short for that; then it points there. `foot`: the angle of
+    /// the foot, in radians.
+    pub fn reach_to(&self, ankle: Pair, foot: f64) -> (Stand, f64) {
+        let [upper, lower] = [self.knee, self.ankle].map(length);
+        let far = length(ankle);
+        let d = far.clamp((upper - lower).abs().max(1e-6), upper + lower);
+        let corner = |a: f64, b: f64, c: f64| {
+            ((a * a + b * b - c * c) / (2.0 * a * b))
+                .clamp(-1.0, 1.0)
+                .acos()
+        };
+        let thigh = (-ankle[0]).atan2(ankle[1]) - corner(upper, d, lower);
+        let shin = PI - corner(upper, lower, d);
+        (
+            [thigh, shin, foot - thigh - shin],
+            (far - self.reach()).max(0.0),
+        )
+    }
+
+    /// The angles of the three bones against those they hang on, in radians: a bone need
+    /// not point straight down when it has not turned.
+    pub fn against_rest(&self, [thigh, shin, foot]: Stand) -> [f64; 3] {
+        let [upper, lower] = [self.knee, self.ankle].map(|[x, y]| (-x).atan2(y));
+        [
+            thigh - upper - self.turned,
+            shin - lower + upper,
+            foot + lower,
+        ]
+    }
 }
+
+/// How a leg stands: where thigh and shin point, clockwise from straight down
+/// (the shin against the thigh), and the foot against the shin, in radians.
+pub type Stand = [f64; 3];
 
 /// The length of the legs: what lengths are measured in. They hardly differ.
 pub fn size([near, far]: &[Leg; 2]) -> f64 {
     (near.length() + far.length()) / 2.0
+}
+
+/// The middle between the hips at rest, along y.
+pub fn hips([near, far]: &[Leg; 2]) -> f64 {
+    (near.hip[1] + far.hip[1]) / 2.0
 }
 
 pub fn length([x, y]: Pair) -> f64 {
@@ -85,6 +127,26 @@ pub fn hanging(character: &Character, name: &str, on: usize) -> Result<usize, Fa
 /// The bones that a bone hangs on, from the nearest to the first.
 pub fn above(bones: &[Bone], bone: usize) -> impl Iterator<Item = usize> {
     std::iter::successors(bones[bone].parent, |&i| bones[i].parent)
+}
+
+/// An error if a thigh hangs on a bone that moves: the legs are worked out from a hip that
+/// does not.
+pub fn hang_still(
+    character: &Character,
+    legs: &[Leg; 2],
+    moves: impl Fn(usize) -> bool,
+) -> Result<(), Failure> {
+    let bones = character.bones();
+    for leg in legs {
+        if let Some(above) = above(bones, leg.thigh).find(|&bone| moves(bone)) {
+            let [thigh, above] = [leg.thigh, above].map(|i| &bones[i].name);
+            return Err(format!(
+                "skeleton.bones: {thigh:?} may not hang on {above:?}, which moves"
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// The near one and the far one.
@@ -177,6 +239,14 @@ impl Roll {
         let low = self.points.iter().map(|&(p, x)| (x, turn(p, angle)));
         low.max_by(|a, b| a.1[1].total_cmp(&b.1[1]))
             .expect("a sole has points")
+    }
+
+    /// How far along the ground the ankle is from where it is when the foot lies flat,
+    /// and the way from it to the point the foot stands on.
+    pub fn ankle(&self, angle: f64) -> (f64, Pair) {
+        let (from, [flat, _]) = self.on(self.flat);
+        let (to, sole) = self.on(angle);
+        (flat + to - from - sole[0], sole)
     }
 }
 

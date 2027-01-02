@@ -6,10 +6,10 @@ The skeleton is worked out in one place, a Rust library without dependencies. Na
 
 - [docs/format.md](docs/format.md): the format of characters and motions.
 - `crates/piying`: character + motion + time → where every point of every part is, and which part is in front. No drawing, files or clock.
-- `crates/piying-tool`: makes runs and walks from a few numbers, cuts out the pieces, and checks that no foot slides: [docs/tool.md](docs/tool.md).
-- `web/src`: the web player. Loads, keeps the time, draws. No dependencies.
+- `crates/piying-tool`: makes runs and walks from a few numbers, other movements from poses written by hand, cuts out the pieces, and checks that no foot slides: [docs/tool.md](docs/tool.md).
+- `web/src`: the web player. Loads, keeps the time, draws. No dependencies. The Rust library lies there compiled, as `piying.wasm`, so [other repos](#from-another-repo) need no Rust.
 - `web/src/painter.ts`: the player's drawing with WebGL, which other programs can use [by itself](#only-the-drawing).
-- `web/demo`: the demo page: a dummy of plain shapes, made by a script, walks or runs along the ground.
+- `web/demo`: the demo page: a dummy of plain shapes with a skirt and a tail, made by a script, walks or runs along the ground.
 
 ## The demo
 
@@ -21,6 +21,8 @@ npm run demo   # builds dist/ and serves it at http://127.0.0.1:8377/
 ```
 
 `dist/` holds static files; any web server can serve them.
+
+After a change in `crates/piying` or `crates/piying-wasm`, `npm run build:wasm` compiles `web/src/piying.wasm` again and writes down in `web/src/piying.wasm.sources` which sources it was made from. Commit both; the unit tests fail as long as they do not fit the sources.
 
 ## In Rust
 
@@ -64,12 +66,15 @@ player.play();
 player.pause();
 player.paused; // true at first and after a motion that plays once
 player.speed = 0.25; // 1 = as the motion says
+player.blur = false; // leaves out the motion's blur; true at first
 player.time; // ms since the start, over all rounds; set it to go there
 player.step(1000 / 24); // pauses, and goes on by so many ms
 player.destroy();
 ```
 
 The canvas has the size the page gives it; the view is as big as fits, in the middle.
+
+A motion can show other parts from a certain time on, or none in some place: `order` has only those that are drawn then. `puppet.trail(ms)` gives the places that motion blur smears over: part number → its points at 8 moments, one after the other, the latest first.
 
 The pictures of all players on a page are drawn with one WebGL context. `new Player` throws an `Error` where the browser has no WebGL 2.
 
@@ -92,6 +97,7 @@ const bitmap = painter().draw(canvas, { width: 400, height: 300 }, [
   // From back to front.
   { piece }, // without `to` it lies where the picture has it
   { piece, to: [100, 50, 180, 50, 100, 110, 180, 110], alpha: 0.5 }, // x, y of each point in the view
+  { piece, to, trail }, // smeared from where it was: x, y of all points at each earlier moment, the latest first
 ]);
 canvas.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
 ```
@@ -102,25 +108,32 @@ canvas.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
 - Pictures and meshes stay on the graphics card, one for each `piece` object, so keep using the same objects and do not change them. `painter()?.free(pieces)` drops those of some pieces; drawn again, they are loaded again.
 - `painter().canvas` gets the event `webglcontextlost` when the browser takes the context away: the time to draw again what stands still.
 
-### From another repo
+## From another repo
 
-There is no built package: your own `tsc` or bundler compiles the source file. Install the repo at a commit (`git ls-remote https://github.com/xyzith/piying main` prints the newest one):
+There is no built package: your own `tsc` or bundler compiles the source files. Install the repo at a commit (`git ls-remote https://github.com/xyzith/piying main` prints the newest one); neither this nor the rest needs Rust:
 
 ```bash
 npm install git+https://github.com/xyzith/piying.git#REV
 ```
 
-A bundler finds it as `piying/web/src/painter.ts`. When plain `tsc` makes the files for the browser, import it by its relative path, with `rewriteRelativeImportExtensions` on:
+Take `piying/web/src/piying.ts` for the player, or `piying/web/src/painter.ts` for only the drawing.
 
-```ts
-import { painter } from "../node_modules/piying/web/src/painter.ts";
-```
+- A bundler that knows `new URL("./piying.wasm", import.meta.url)` finds the WebAssembly by itself.
+- When plain `tsc` makes the files for the browser, import by the relative path, with `rewriteRelativeImportExtensions` on:
 
-and name the file in `tsconfig.json`, for `tsc` writes no JavaScript for what it only finds in `node_modules`:
+  ```ts
+  import { load, Player } from "../node_modules/piying/web/src/piying.ts";
+  ```
 
-```json
-"include": ["src/**/*.ts", "node_modules/piying/web/src/painter.ts"]
-```
+  name the files in `tsconfig.json`, for `tsc` writes no JavaScript for what it only finds in `node_modules`:
+
+  ```json
+  "include": ["src/**/*.ts", "node_modules/piying/web/src/*.ts"]
+  ```
+
+  and copy `node_modules/piying/web/src/piying.wasm` next to the `wasm.js` that it wrote. Only `painter.ts` needs neither the other files nor the copy.
+
+The server has to send `.wasm` as `application/wasm`.
 
 ## License
 

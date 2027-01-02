@@ -1,11 +1,14 @@
-//! Makes runs and walks for piying's characters, and what belongs to them: docs/tool.md.
+//! Makes runs, walks and movements that play once for piying's characters, and what belongs to them: docs/tool.md.
 
 mod check;
 mod cut;
 mod gait;
 mod legs;
 mod numbers;
+mod pose;
+mod poses;
 mod shadow;
+mod text;
 mod ticket;
 
 use std::fmt::{Display, Write};
@@ -15,10 +18,12 @@ use std::process::ExitCode;
 use piying::{Character, Error, Motion, Puppet};
 
 use numbers::Numbers;
+use poses::Poses;
 
 const USAGE: &str = "\
 piying-tool move CHARACTER.json NUMBERS.json [-o MOTION.json]
-piying-tool check CHARACTER.json MOTION.json
+piying-tool pose CHARACTER.json POSES.json [-o MOTION.json]
+piying-tool check CHARACTER.json MOTION.json [--poses POSES.json]
 piying-tool shadow CHARACTER.json MOTION.json [-o SHADOW.json]
 piying-tool cut PICTURE -o PIECE.png [--far FAR.png] [--shade 0.68] [--scale 1]
 piying-tool ticket CHARACTER.json MOTION.json -o FOLDER/NAME.json [--across WIDTH]
@@ -74,16 +79,45 @@ fn run(args: &[String]) -> Result<String, Failure> {
             let numbers = Numbers::parse(&text_of(numbers)?).map_err(of_file(numbers))?;
             args.put(gait::make(&character, &numbers)?)
         }
+        "pose" => {
+            let args = Args::read(rest, &["-o"])?;
+            let [character, path] = args.files()?;
+            let character = character_of(character)?;
+            let poses = poses_of(path)?;
+            let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+            let mut motions = Vec::new();
+            for (name, file) in &poses.motions {
+                let file = folder.join(file);
+                let file = file.to_string_lossy();
+                args.keeps(&file)?;
+                let named = |Failure(why)| Failure(format!("{path}: motions.{name}: {why}"));
+                motions.push(puppet_with(character.clone(), &file).map_err(named)?);
+            }
+            args.put(pose::make(&character, &poses, &motions)?)
+        }
         "check" => {
-            let (puppet, legs) = puppet_of(Args::read(rest, &[])?.files()?)?;
-            let samples = check::samples(&puppet, &legs);
-            check::problems(&puppet, &legs, &samples)?;
+            let args = Args::read(rest, &["--poses"])?;
+            let (puppet, legs) = puppet_of(args.files()?)?;
+            let poses = args.get("--poses").map(|path| {
+                let poses = poses_of(path)?;
+                let end = poses.end();
+                if puppet.motion().loops() || puppet.motion().ms() != end {
+                    return Err(Failure(format!(
+                        "{path}: the motion was not made from these poses: it is not one that \
+                         plays once and ends at {end} ms"
+                    )));
+                }
+                Ok(poses)
+            });
+            let poses = poses.transpose()?;
+            let samples = check::samples(&puppet, &legs, poses.as_ref());
+            check::problems(&puppet, &legs, &samples, poses.as_ref())?;
             Ok(check::lines(&samples))
         }
         "shadow" => {
             let args = Args::read(rest, &["-o"])?;
             let (puppet, legs) = puppet_of(args.files()?)?;
-            let samples = check::samples(&puppet, &legs);
+            let samples = check::samples(&puppet, &legs, None);
             args.put(shadow::make(&puppet, &legs, &samples))
         }
         "cut" => {
@@ -152,20 +186,26 @@ impl<'a> Args<'a> {
     }
 
     fn files<const N: usize>(&self) -> Result<[&'a str; N], Failure> {
+        for file in &self.files {
+            self.keeps(file)?;
+        }
+        let wrong = |_| Failure(format!("expected {N} file(s)\n{USAGE}"));
+        self.files.as_slice().try_into().map_err(wrong)
+    }
+
+    /// An error if an option would write over a file that is read.
+    fn keeps(&self, file: &str) -> Result<(), Failure> {
         let real = |path: &str| Path::new(path).canonicalize().ok();
         for option in ["-o", "--far"] {
-            let Some(out) = self.get(option) else {
-                continue;
-            };
-            let out_is = |file: &&str| real(file).is_some_and(|file| real(out) == Some(file));
-            if self.files.iter().any(out_is) {
+            if let Some(out) = self.get(option)
+                && real(out).is_some_and(|out| real(file) == Some(out))
+            {
                 return Err(Failure(format!(
                     "{option}: {out} is read here; write to another file"
                 )));
             }
         }
-        let wrong = |_| Failure(format!("expected {N} file(s)\n{USAGE}"));
-        self.files.as_slice().try_into().map_err(wrong)
+        Ok(())
     }
 
     fn get(&self, option: &str) -> Option<&'a str> {
@@ -215,14 +255,16 @@ fn character_of(path: &str) -> Result<Character, Failure> {
 fn puppet_of([character, motion]: [&str; 2]) -> Result<(Puppet, [legs::Leg; 2]), Failure> {
     let character = character_of(character)?;
     let legs = legs::find(&character)?;
+    Ok((puppet_with(character, motion)?, legs))
+}
+
+fn puppet_with(character: Character, motion: &str) -> Result<Puppet, Failure> {
     let moves = Motion::parse(&text_of(motion)?).map_err(of_file(motion))?;
-    if !moves.loops() {
-        return Err(Failure(format!(
-            "{motion}: motion.loop: the tool needs a motion that loops"
-        )));
-    }
-    let puppet = Puppet::new(character, moves).map_err(of_file(motion))?;
-    Ok((puppet, legs))
+    Puppet::new(character, moves).map_err(of_file(motion))
+}
+
+fn poses_of(path: &str) -> Result<Poses, Failure> {
+    Poses::parse(&text_of(path)?).map_err(of_file(path))
 }
 
 /// A text as JSON has it.

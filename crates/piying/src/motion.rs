@@ -11,9 +11,37 @@ pub struct Motion {
     /// In units.
     pub(crate) root: Vec<Key<2>>,
     /// Name of the bone → its angle on top of the one at rest, in degrees.
-    pub(crate) bones: Vec<(String, Vec<Key<1>>)>,
+    pub(crate) bones: Vec<Track<1>>,
     pub(crate) order: Vec<Order>,
+    /// Name of the bone → how much longer and narrower the parts on it are.
+    pub(crate) stretch: Vec<Track<1>>,
+    /// Name → how far what goes along with it in the character moves, in units.
+    pub(crate) loose: Vec<Track<2>>,
+    /// Name of the part → how much further the edges of its hem are turned than those
+    /// of its waist, in degrees: the back, the front.
+    pub(crate) hems: Vec<Track<2>>,
+    /// Name of the part → what is drawn in its place.
+    pub(crate) shown: Vec<(String, Vec<Shown>)>,
+    /// Name of the part → for how many ms it is smeared.
+    pub(crate) blur: Vec<Track<1>>,
 }
+
+/// What a motion says at one time, for a program that makes others from it. Each is
+/// under its name, in the units of the file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Values<'a> {
+    /// On top of the angle at rest, in degrees.
+    pub bones: Vec<(&'a str, f64)>,
+    pub stretch: Vec<(&'a str, f64)>,
+    pub loose: Vec<(&'a str, [f64; 2])>,
+    pub hems: Vec<(&'a str, [f64; 2])>,
+    pub shown: Vec<(&'a str, Option<&'a str>)>,
+    /// The moves that make the order of the parts.
+    pub order: &'a [Move],
+}
+
+/// A name of the character's and the keys for it.
+pub(crate) type Track<const N: usize> = (String, Vec<Key<N>>);
 
 #[derive(Clone, Debug)]
 pub(crate) struct Key<const N: usize> {
@@ -23,6 +51,13 @@ pub(crate) struct Key<const N: usize> {
     pub hold: bool,
 }
 
+/// From `ms` on, this part is drawn in the place, or none.
+#[derive(Clone, Debug)]
+pub(crate) struct Shown {
+    pub ms: f64,
+    pub part: Option<String>,
+}
+
 /// From `ms` on, the parts stand as in the character, with these moves made.
 #[derive(Clone, Debug)]
 pub(crate) struct Order {
@@ -30,8 +65,9 @@ pub(crate) struct Order {
     pub moves: Vec<Move>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct Move {
+/// Puts a part directly in front of another one, or behind it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Move {
     pub part: String,
     pub beside: String,
     /// In front of the part beside, otherwise behind it.
@@ -43,9 +79,10 @@ impl Motion {
     pub fn parse(text: &str) -> Result<Self, Error> {
         let json = json::parse(text)?;
         let file = read::file(&json)?;
-        let motion = file
-            .need("motion")?
-            .object(&["ms", "loop", "travel", "root", "bones", "order"])?;
+        let motion = file.need("motion")?.object(&[
+            "ms", "loop", "travel", "root", "bones", "order", "stretch", "loose", "hems", "shown",
+            "blur",
+        ])?;
         let ms = motion.need("ms")?.positive()?;
         let looped = motion.get("loop").map_or(Ok(false), |l| l.bool())?;
         let travel = match motion.get("travel") {
@@ -64,13 +101,9 @@ impl Motion {
                 hold: false,
             }],
         };
-        let mut bones = Vec::new();
-        if let Some(field) = motion.get("bones") {
-            for (name, keys) in field.entries()?.named() {
-                let keys = times.keys(&keys, "angle", |angle| Ok([angle.number()?]))?;
-                bones.push((name.into(), keys));
-            }
-        }
+        let bones = named(&motion, "bones", |keys| {
+            times.keys(keys, "angle", |angle| Ok([angle.number()?]))
+        })?;
         let order = match motion.get("order") {
             Some(order) => times.list(&order, &["ms", "moves"], |ms, entry| {
                 let moves = entry.need("moves")?.list()?;
@@ -79,6 +112,31 @@ impl Motion {
             })?,
             None => Vec::new(),
         };
+        let stretch = named(&motion, "stretch", |keys| {
+            times.keys(keys, "by", |by| Ok([by.positive()?]))
+        })?;
+        let loose = named(&motion, "loose", |keys| {
+            times.keys(keys, "to", |to| to.pair())
+        })?;
+        let hems = named(&motion, "hems", |keys| {
+            times.keys(keys, "turn", |turn| turn.pair())
+        })?;
+        let shown = named(&motion, "shown", |list| {
+            times.list(list, &["ms", "part"], |ms, entry| {
+                let part = entry.need("part")?;
+                let part = match part.is_null() {
+                    true => None,
+                    false => Some(part.string()?.into()),
+                };
+                Ok(Shown { ms, part })
+            })
+        })?;
+        let blur = named(&motion, "blur", |keys| {
+            times.keys(keys, "long", |long| match long.number()? {
+                n if n >= 0.0 => Ok([n]),
+                _ => Err(long.error("expected 0 or more")),
+            })
+        })?;
         Ok(Self {
             ms,
             looped,
@@ -86,6 +144,11 @@ impl Motion {
             root,
             bones,
             order,
+            stretch,
+            loose,
+            hems,
+            shown,
+            blur,
         })
     }
 
@@ -103,13 +166,42 @@ impl Motion {
         self.travel
     }
 
-    /// When in a round other parts may come to the front or go to the back; also its
+    /// When in a round the order of the parts or what is drawn may change; also its
     /// start, where the character's own order is back.
     pub fn order_changes(&self) -> impl Iterator<Item = f64> {
-        let start = (!self.order.is_empty()).then_some(0.0);
-        start
-            .into_iter()
-            .chain(self.order.iter().map(|entry| entry.ms))
+        let order = self.order.iter().map(|entry| entry.ms);
+        let shown = self.shown.iter().flat_map(|(_, list)| list);
+        let changes = order.chain(shown.map(|entry| entry.ms));
+        let start = (!self.order.is_empty() || !self.shown.is_empty()).then_some(0.0);
+        start.into_iter().chain(changes)
+    }
+
+    /// What it says `ms` after its start.
+    pub fn values(&self, ms: f64) -> Values<'_> {
+        let (_, t) = self.time(if ms.is_finite() { ms } else { 0.0 });
+        let order = self.order.partition_point(|entry| entry.ms <= t);
+        let shown = self.shown.iter().filter_map(|(name, list)| {
+            let entry = list.partition_point(|entry| entry.ms <= t).checked_sub(1)?;
+            Some((name.as_str(), list[entry].part.as_deref()))
+        });
+        Values {
+            bones: self.all_at(&self.bones, t, |[v]| v),
+            stretch: self.all_at(&self.stretch, t, |[v]| v),
+            loose: self.all_at(&self.loose, t, |v| v),
+            hems: self.all_at(&self.hems, t, |v| v),
+            shown: shown.collect(),
+            order: (order.checked_sub(1)).map_or(&[], |i| &self.order[i].moves),
+        }
+    }
+
+    fn all_at<'a, const N: usize, T>(
+        &self,
+        tracks: &'a [Track<N>],
+        t: f64,
+        value: impl Fn([f64; N]) -> T,
+    ) -> Vec<(&'a str, T)> {
+        let at = |track: &'a Track<N>| (track.0.as_str(), value(self.at(track, t)));
+        tracks.iter().map(at).collect()
     }
 
     /// The round `ms` is in, and the time in that round.
@@ -125,8 +217,9 @@ impl Motion {
         value_at(&self.root, t, self.looped.then_some((self.ms, self.travel)))
     }
 
-    pub(crate) fn angle_at(&self, keys: &[Key<1>], t: f64) -> f64 {
-        value_at(keys, t, self.looped.then_some((self.ms, [0.0])))[0]
+    /// The value of one of its tracks at the time `t` of a round.
+    pub(crate) fn at<const N: usize>(&self, (_, keys): &Track<N>, t: f64) -> [f64; N] {
+        value_at(keys, t, self.looped.then_some((self.ms, [0.0; N])))
     }
 }
 
@@ -155,6 +248,20 @@ fn value_at<const N: usize>(keys: &[Key<N>], t: f64, round: Option<(f64, [f64; N
         let from = value(before, n);
         from + (value(after, n) - from) * share
     })
+}
+
+/// What is under the names in the field, if there is one.
+fn named<T>(
+    motion: &read::Object,
+    field: &str,
+    read: impl Fn(&Field) -> Result<T, Error>,
+) -> Result<Vec<(String, T)>, Error> {
+    let Some(field) = motion.get(field) else {
+        return Ok(Vec::new());
+    };
+    (field.entries()?.named())
+        .map(|(name, field)| Ok((name.into(), read(&field)?)))
+        .collect()
 }
 
 /// What a time in the motion may be.

@@ -2,15 +2,16 @@
 
 use std::fmt::Write;
 
-use piying::{Pose, Puppet};
+use piying::{Character, Motion, Pose, Puppet};
 
 use crate::legs::{self, Leg, Pair, SIDES};
+use crate::poses::Poses;
 use crate::{Failure, round};
 
 /// About how many ms lie between two samples.
 const EVERY: f64 = 8.0;
 /// In lengths of the leg: a foot so far off the ground still stands on it.
-const GROUND: f64 = 0.005;
+pub const GROUND: f64 = 0.005;
 /// How far a standing foot may slide.
 const SLIDE: f64 = 0.02;
 
@@ -35,14 +36,40 @@ pub struct Foot {
     pub stands: bool,
 }
 
-/// One round, from its start.
-pub fn samples(puppet: &Puppet, legs: &[Leg; 2]) -> Vec<Sample> {
+/// The text of a motion just made, if nothing is wrong with its feet.
+pub fn passed(
+    text: String,
+    character: &Character,
+    legs: &[Leg; 2],
+    poses: Option<&Poses>,
+) -> Result<String, Failure> {
+    let puppet = Puppet::new(character.clone(), Motion::parse(&text)?)?;
+    problems(&puppet, legs, &samples(&puppet, legs, poses), poses)?;
+    Ok(text)
+}
+
+/// One round, from its start. A motion that plays once is looked at to its end, and at
+/// the times of the poses it was made from.
+pub fn samples(puppet: &Puppet, legs: &[Leg; 2], poses: Option<&Poses>) -> Vec<Sample> {
     let length = puppet.motion().ms();
     let near = legs::size(legs) * GROUND;
     let count = (length / EVERY).ceil();
     let mut pose = Pose::default();
-    let times = (0..count as usize).map(|i| round(i as f64 * length / count, 3));
+    let even = (0..count as usize).map(|i| round(i as f64 * length / count, 3));
+    let mut times: Vec<f64> = even.collect();
+    if !puppet.motion().loops() {
+        times.push(length);
+    }
+    times.extend(
+        poses
+            .iter()
+            .flat_map(|poses| &poses.poses)
+            .map(|pose| pose.ms),
+    );
+    times.sort_by(f64::total_cmp);
+    times.dedup();
     times
+        .into_iter()
         .map(|ms| {
             puppet.pose(ms, &mut pose);
             let joint = |bone: usize| pose.joints[bone].map(f64::from);
@@ -87,11 +114,20 @@ pub fn lines(samples: &[Sample]) -> String {
     out
 }
 
-/// Fails with everything that is wrong with the feet, a line each.
-pub fn problems(puppet: &Puppet, legs: &[Leg; 2], samples: &[Sample]) -> Result<(), Failure> {
+/// Fails with everything that is wrong with the feet, a line each. With the poses it was
+/// made from, a foot may slide as far as they say; without, not at all.
+pub fn problems(
+    puppet: &Puppet,
+    legs: &[Leg; 2],
+    samples: &[Sample],
+    poses: Option<&Poses>,
+) -> Result<(), Failure> {
     let leg = legs::size(legs);
     let (near, allowed) = (leg * GROUND, leg * SLIDE);
+    let loops = puppet.motion().loops();
     let travel = puppet.motion().travel()[0] * puppet.character().unit();
+    // A second round, for a foot may stand on over the seam.
+    let rounds = if loops { &[0.0, travel][..] } else { &[0.0] };
     let mut found = Vec::new();
     for (i, side) in SIDES.iter().enumerate() {
         let mut problem = |ms: f64, what: String| {
@@ -101,7 +137,7 @@ pub fn problems(puppet: &Puppet, legs: &[Leg; 2], samples: &[Sample]) -> Result<
         let Some((ms, lowest)) = heights().min_by(|a, b| a.1.total_cmp(&b.1)) else {
             continue;
         };
-        if lowest > near {
+        if loops && lowest > near {
             let missing = round(lowest, 1);
             problem(
                 ms,
@@ -111,7 +147,28 @@ pub fn problems(puppet: &Puppet, legs: &[Leg; 2], samples: &[Sample]) -> Result<
         if lowest < -near {
             problem(ms, format!("{} px below the ground", round(-lowest, 1)));
         }
-        let (ms, slid) = most_slid(samples, i, near, travel);
+        if let Some(poses) = poses {
+            for pair in poses.poses.windows(2) {
+                let (from, to) = (pair[0].ms, pair[1].ms);
+                let written = pair[1].foot[i].as_ref().and_then(|foot| foot.slide);
+                let written = written.unwrap_or(0.0) * leg;
+                let between = samples.iter().filter(|s| (from..=to).contains(&s.ms));
+                let feet: Vec<&Foot> = between.map(|s| &s.feet[i]).collect();
+                let (far, way) = slid(&feet, near);
+                // Back and forth is sliding too.
+                let wrong = [(far, written), (way, written.abs())];
+                let wrong = wrong.iter().find(|(is, be)| (is - be).abs() > allowed);
+                if let Some((is, _)) = wrong {
+                    let [is, written] = [*is, written].map(|v| round(v, 1));
+                    found.push(format!(
+                        "{side} foot from {from} to {to} ms: slides {is} px on the ground, \
+                         but {written} px are written"
+                    ));
+                }
+            }
+            continue;
+        }
+        let (ms, slid) = most_slid(samples, i, near, rounds);
         if slid > allowed {
             let [slid, allowed] = [slid, allowed].map(|v| round(v, 1));
             problem(
@@ -128,13 +185,12 @@ pub fn problems(puppet: &Puppet, legs: &[Leg; 2], samples: &[Sample]) -> Result<
 }
 
 /// How far a point of a foot moves along the ground while it touches it, at most,
-/// and when it has done so. `travel`: how many px further the next round is.
-fn most_slid(samples: &[Sample], foot: usize, near: f64, travel: f64) -> (f64, f64) {
+/// and when it has done so. `rounds`: how many px further each round is.
+fn most_slid(samples: &[Sample], foot: usize, near: f64, rounds: &[f64]) -> (f64, f64) {
     let mut most = (0.0, 0.0);
     for point in 0..3 {
-        // A second round, for a foot may stand on over the seam.
         let mut touched: Option<(f64, f64)> = None;
-        for round in [0.0, travel] {
+        for round in rounds {
             for sample in samples {
                 let [x, y] = sample.feet[foot].sole[point];
                 if -y > near {
@@ -151,6 +207,20 @@ fn most_slid(samples: &[Sample], foot: usize, near: f64, travel: f64) -> (f64, f
         }
     }
     most
+}
+
+/// How far a foot slides along the ground in all, and how long the way there is. Where it
+/// rolls, the point that moves least is the one it stands on.
+fn slid(feet: &[&Foot], near: f64) -> (f64, f64) {
+    let steps = feet.windows(2).filter_map(|pair| {
+        let both = pair[0].sole.iter().zip(&pair[1].sole);
+        both.filter(|(a, b)| -a[1] <= near && -b[1] <= near)
+            .map(|(a, b)| b[0] - a[0])
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+    });
+    steps.fold((0.0, 0.0), |(far, way), step| {
+        (far + step, way + step.abs())
+    })
 }
 
 #[cfg(test)]
@@ -182,7 +252,8 @@ mod tests {
         }
         let legs = legs::find(&character).unwrap();
         let puppet = Puppet::new(character, Motion::parse(&text).unwrap()).unwrap();
-        problems(&puppet, &legs, &samples(&puppet, &legs)).map_err(|Failure(why)| why)
+        let samples = samples(&puppet, &legs, None);
+        problems(&puppet, &legs, &samples, None).map_err(|Failure(why)| why)
     }
 
     /// The px that the message names for each foot, `#` standing for them in `what`.

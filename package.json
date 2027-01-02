@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "build:wasm": "bash scripts/build-wasm.sh",
     "build:dist": "bash scripts/build.sh",
     "demo": "npm run build:dist && node scripts/serve.mjs",
     "typecheck": "tsc --noEmit"

@@ -1,5 +1,5 @@
 // The tool as another repo gets it: by the very line in docs/tool.md.
-import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -76,13 +76,16 @@ test("another repo without a login makes a motion with the line from the docs [F
 		const character = ballJointed();
 		const path = await writeCharacter(repo, character);
 		await git("init", "--quiet", repo);
-		await copyFile(RUN, join(repo, "run.numbers.json"));
+		// The demo's numbers, but for what this character has no parts for.
+		const { soft, hem, blur, ...numbers } = await readJson<
+			Numbers & Record<"soft" | "hem" | "blur", unknown>
+		>(RUN);
+		await writeFile(join(repo, "run.numbers.json"), JSON.stringify(numbers));
 		const env = withoutLogin(home);
 		const first = await run("bash", ["-c", here], { cwd: repo, env });
 		expect(first.code, first.stderr).toBe(0);
 
 		const out = join(repo, "run.json");
-		const numbers = await readJson<Numbers>(RUN);
 		const body = await bodyHeight(path, folder);
 		const poses = await nativePoses(path, out, twoRounds(numbers.ms));
 		expectRun(character, poses, numbers, body, "foot");

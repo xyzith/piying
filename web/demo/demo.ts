@@ -26,6 +26,7 @@ const play = byId<HTMLButtonElement>("play");
 const slow = byId<HTMLButtonElement>("slow");
 const next = byId<HTMLButtonElement>("next");
 const showBones = byId<HTMLInputElement>("show-bones");
+const blur = byId<HTMLInputElement>("blur");
 const dummy = byId<HTMLSelectElement>("dummy");
 const motionFile = byId<HTMLSelectElement>("motion-file");
 const error = byId("error");
@@ -143,6 +144,7 @@ async function show(sources: Sources) {
 		});
 		window.demo = { player, puppet };
 		player.speed = isSlow() ? SLOW : 1;
+		player.blur = blur.checked;
 		player.play();
 		showState();
 	} catch (e) {
@@ -190,6 +192,10 @@ next.onclick = () => window.demo.player?.step(FRAME_MS);
 showBones.onchange = () => {
 	const { player } = window.demo;
 	if (player) player.time += 0; // draws again
+};
+blur.onchange = () => {
+	const { player } = window.demo;
+	if (player) player.blur = blur.checked;
 };
 dummy.onchange = () => {
 	characterUrl = dummy.value;
