@@ -7,7 +7,8 @@ The skeleton is worked out in one place, a Rust library without dependencies. Na
 - [docs/format.md](docs/format.md): the format of characters and motions.
 - `crates/piying`: character + motion + time → where every point of every part is, and which part is in front. No drawing, files or clock.
 - `crates/piying-tool`: makes runs and walks from a few numbers, cuts out the pieces, and checks that no foot slides: [docs/tool.md](docs/tool.md).
-- `web/src`: the web player. Loads, keeps the time, draws with WebGL. No dependencies.
+- `web/src`: the web player. Loads, keeps the time, draws. No dependencies.
+- `web/src/painter.ts`: the player's drawing with WebGL, which other programs can use [by itself](#only-the-drawing).
 - `web/demo`: the demo page: a dummy of plain shapes, made by a script, walks or runs along the ground.
 
 ## The demo
@@ -69,3 +70,58 @@ player.destroy();
 ```
 
 The canvas has the size the page gives it; the view is as big as fits, in the middle.
+
+The pictures of all players on a page are drawn with one WebGL context. `new Player` throws an `Error` where the browser has no WebGL 2.
+
+## Only the drawing
+
+`web/src/painter.ts` (built: `dist/painter.js`) draws pictures on meshes and knows nothing of skeletons, files or WebAssembly. It is one file that imports nothing.
+
+```js
+import { painter } from "./painter.js";
+
+// A picture (an <img> that is loaded) and its mesh.
+const piece = {
+  img,
+  points: [0, 0, 80, 0, 0, 60, 80, 60], // x, y of each point in the picture, in its pixels
+  triangles: [0, 1, 2, 1, 3, 2], // three point numbers each
+};
+
+// A bitmap of the canvas's size that shows the view: 400 × 300 px from 0, 0.
+const bitmap = painter().draw(canvas, { width: 400, height: 300 }, [
+  // From back to front.
+  { piece }, // without `to` it lies where the picture has it
+  { piece, to: [100, 50, 180, 50, 100, 110, 180, 110], alpha: 0.5 }, // x, y of each point in the view
+]);
+canvas.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
+```
+
+- `painter()` gives the one painter of the page, with the page's only WebGL context; any number of canvases show what it drew. Call it for every picture instead of keeping it: when the browser took the context away, it gives a new one.
+- It gives `undefined` where there is no WebGL 2. What to do then is up to you.
+- `draw(size, view, layers)`: `size` is the `width` and `height` of the bitmap in pixels, at least 1. The view (`x` and `y` are 0 when left out) is shown as big as fits, in the middle; what lies outside it is cut off, and the rest of the bitmap is transparent. `alpha` is 1 when left out.
+- Pictures and meshes stay on the graphics card, one for each `piece` object, so keep using the same objects and do not change them. `painter()?.free(pieces)` drops those of some pieces; drawn again, they are loaded again.
+- `painter().canvas` gets the event `webglcontextlost` when the browser takes the context away: the time to draw again what stands still.
+
+### From another repo
+
+There is no built package: your own `tsc` or bundler compiles the source file. Install the repo at a commit (`git ls-remote https://github.com/xyzith/piying main` prints the newest one):
+
+```bash
+npm install git+https://github.com/xyzith/piying.git#REV
+```
+
+A bundler finds it as `piying/web/src/painter.ts`. When plain `tsc` makes the files for the browser, import it by its relative path, with `rewriteRelativeImportExtensions` on:
+
+```ts
+import { painter } from "../node_modules/piying/web/src/painter.ts";
+```
+
+and name the file in `tsconfig.json`, for `tsc` writes no JavaScript for what it only finds in `node_modules`:
+
+```json
+"include": ["src/**/*.ts", "node_modules/piying/web/src/painter.ts"]
+```
+
+## License
+
+[MIT](LICENSE)

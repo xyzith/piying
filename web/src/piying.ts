@@ -1,6 +1,5 @@
 /** The web player. How to use it: README.md. */
 
-export type { View } from "./drawing.js";
 export {
 	type CharacterFile,
 	load,
@@ -9,5 +8,5 @@ export {
 	type Source,
 	type Sources,
 } from "./load.js";
-export { Player, type PlayerOptions } from "./player.js";
+export { Player, type PlayerOptions, type View } from "./player.js";
 export type { Pose } from "./wasm.js";

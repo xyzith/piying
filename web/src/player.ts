@@ -1,6 +1,14 @@
-import { Drawing, type View } from "./drawing.js";
 import type { Puppet } from "./load.js";
+import { type Painter, type Piece, painter } from "./painter.js";
 import type { Pose } from "./wasm.js";
+
+/** A rectangle in px of the character. */
+export interface View {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
 
 export interface PlayerOptions {
 	/** What the canvas shows, as big as fits, in the middle. */
@@ -14,6 +22,9 @@ export interface PlayerOptions {
 /** A longer time between two pictures means that nobody saw them: a hidden tab, a machine asleep. */
 const GAP_MS = 1000;
 
+/** How long to wait for WebGL when the browser took it away and gives no new one yet. */
+const RETRY_MS = 1000;
+
 /** Plays a puppet on a canvas: keeps the time and draws. */
 export class Player {
 	/** 1 = as the motion says, 0.5 = half as fast. */
@@ -23,7 +34,11 @@ export class Player {
 	readonly #canvas: HTMLCanvasElement;
 	readonly #listeners = new AbortController();
 	readonly #sizes = new ResizeObserver(() => this.#draw());
-	#drawing: Drawing;
+	readonly #shown: ImageBitmapRenderingContext;
+	/** One for each part. */
+	readonly #pieces: readonly Piece[];
+	/** What drew the last picture. */
+	#painter?: Painter;
 	#time = 0;
 	/** The request for the next picture; undefined while it is paused. */
 	#frame?: number;
@@ -35,25 +50,18 @@ export class Player {
 		canvas: HTMLCanvasElement,
 		options: PlayerOptions,
 	) {
-		const gl = canvas.getContext("webgl2");
-		if (!gl) throw new Error("this browser has no WebGL 2");
+		if (!painter()) throw new Error("this browser has no WebGL 2");
+		const shown = canvas.getContext("bitmaprenderer");
+		if (!shown) throw new Error("the canvas is used for something else");
 		this.#puppet = puppet;
 		this.#canvas = canvas;
 		this.#options = options;
-		this.#drawing = new Drawing(gl, puppet);
-		const { signal } = this.#listeners;
-		// The browser may take the graphics card away and give it back, empty.
-		canvas.addEventListener("webglcontextlost", (e) => e.preventDefault(), {
-			signal,
-		});
-		canvas.addEventListener(
-			"webglcontextrestored",
-			() => {
-				this.#drawing = new Drawing(gl, puppet);
-				this.#draw();
-			},
-			{ signal },
-		);
+		this.#shown = shown;
+		this.#pieces = puppet.character.parts.map(({ points, triangles }, i) => ({
+			img: puppet.images[i],
+			points,
+			triangles,
+		}));
 		this.#draw();
 		this.#sizes.observe(canvas);
 	}
@@ -97,7 +105,8 @@ export class Player {
 		this.pause();
 		this.#listeners.abort();
 		this.#sizes.disconnect();
-		this.#drawing.destroy();
+		this.#shown.transferFromImageBitmap(null);
+		this.#painter?.free(this.#pieces);
 	}
 
 	/** Whether a motion that plays once is at its end. */
@@ -140,7 +149,40 @@ export class Player {
 			y: view.y - (whole.height - view.height) / 2,
 			...whole,
 		};
-		this.#drawing.draw(pose, shown);
+		this.#paint(pose, shown);
 		ondraw?.(pose, shown);
 	}
+
+	/** Shows the pose; without WebGL the picture before stays. */
+	#paint({ root, points, order }: Pose, view: View) {
+		const shared = painter();
+		if (!shared) return;
+		if (shared !== this.#painter) {
+			this.#painter = shared;
+			shared.canvas.addEventListener("webglcontextlost", this.#again, {
+				signal: this.#listeners.signal,
+			});
+		}
+		let from = 0;
+		const places = this.#pieces.map((piece) => {
+			const to = points.subarray(from, from + piece.points.length);
+			from += to.length;
+			return to;
+		});
+		this.#shown.transferFromImageBitmap(
+			shared.draw(
+				this.#canvas,
+				// `root` belongs to every place; it may be too big for their precision.
+				{ ...view, x: view.x - root[0], y: view.y - root[1] },
+				Array.from(order, (i) => ({ piece: this.#pieces[i], to: places[i] })),
+			),
+		);
+	}
+
+	/** Draws again after the browser took the graphics card away, also while it is paused. */
+	#again = () => {
+		if (this.#listeners.signal.aborted) return;
+		if (painter()) this.#draw();
+		else setTimeout(this.#again, RETRY_MS);
+	};
 }
