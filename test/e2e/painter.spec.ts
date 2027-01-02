@@ -1,5 +1,6 @@
 // The drawing by itself: a page that loads dist/painter.js and nothing else of piying.
 import { expect, type Page, test } from "@playwright/test";
+import { strip } from "./piying";
 
 type Rgb = [number, number, number];
 /** A mesh on a picture made of equal cells of one colour each, row by row. */
@@ -53,9 +54,14 @@ const box = (x: number, y: number, width: number, height: number) => [
 /** A whole picture on a mesh of two triangles. */
 const sheet = (width: number, height: number, cells: Rgb[][]): PieceData => ({
 	...{ width, height, cells },
-	points: box(0, 0, width, height),
-	triangles: [0, 1, 2, 1, 3, 2],
+	...strip(width, height, height),
 });
+
+/** A colour in each quarter. */
+const FOUR = sheet(80, 60, [
+	[RED, GREEN],
+	[BLUE, YELLOW],
+]);
 
 /** An empty page that counts its WebGL contexts, or has no WebGL at all. */
 async function openPage(page: Page, { webgl = true } = {}) {
@@ -169,16 +175,9 @@ test("pieces lie where their points are told, later ones in front, with painter.
 	});
 	await openPage(page);
 	await makePieces(page, {
-		four: sheet(80, 60, [
-			[RED, GREEN],
-			[BLUE, YELLOW],
-		]),
+		four: FOUR,
 		// Three rows of two points.
-		bar: {
-			...{ width: 40, height: 120, cells: [[BLUE]] },
-			points: [0, 0, 40, 0, 0, 60, 40, 60, 0, 120, 40, 120],
-			triangles: [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4],
-		},
+		bar: { width: 40, height: 120, cells: [[BLUE]], ...strip(40, 120, 60) },
 		red: sheet(50, 50, [[RED]]),
 		green: sheet(50, 50, [[GREEN]]),
 	});
@@ -272,10 +271,7 @@ test("the view is as big as fits, in the middle, and cut off outside [FOX-425 AC
 /** Two pieces, for tests that draw the same twice. */
 async function makeTwo(page: Page): Promise<Drawn> {
 	await makePieces(page, {
-		four: sheet(80, 60, [
-			[RED, GREEN],
-			[BLUE, YELLOW],
-		]),
+		four: FOUR,
 		red: sheet(50, 50, [[RED]]),
 	});
 	const size = { width: 100, height: 80 };

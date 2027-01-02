@@ -106,7 +106,7 @@ export class Player {
 		this.#listeners.abort();
 		this.#sizes.disconnect();
 		this.#shown.transferFromImageBitmap(null);
-		painter()?.free(this.#pieces);
+		this.#painter?.free(this.#pieces);
 	}
 
 	/** Whether a motion that plays once is at its end. */
